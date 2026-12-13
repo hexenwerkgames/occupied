@@ -114,7 +114,8 @@ def export_gltf():
         o.select_set(True)
     path = os.path.join(EXPORT_DIR, "toilet_room.glb")
     bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, export_extras=True,
-                              export_apply=True, export_lights=True, export_yup=True)
+                              export_apply=True, export_lights=True, export_yup=True,
+                              export_animation_mode="NLA_TRACKS")
     log("exported", path)
     copy_to_web(path)
 

@@ -35,15 +35,17 @@ public sealed class CommentBook
                                root.TryGetProperty("fallback", out var fb) ? Lines(fb) : []);
     }
 
-    /// <summary>Comment for a click: the first_click comment once, if any; then the click
-    /// variants, cycling on repeated clicks.</summary>
-    public string? OnClick(string interactable)
+    /// <summary>Comment for 'Ansehen': the first_click comment once, if any; then the click
+    /// variants, cycling on repeated clicks. A key "interactable@state" (e.g. "trash_bin@open")
+    /// takes precedence while the object is in that state.</summary>
+    public string? OnClick(string interactable, string? state = null)
     {
         if (Once("first_click:" + interactable, firstClick.GetValueOrDefault(interactable)) is { } first) return first;
-        var lines = click.GetValueOrDefault(interactable, fallback);
+        var key = state is not null && click.ContainsKey($"{interactable}@{state}") ? $"{interactable}@{state}" : interactable;
+        var lines = click.GetValueOrDefault(key, fallback);
         if (lines.Length == 0) return null;
-        var n = clickCount.GetValueOrDefault(interactable);
-        clickCount[interactable] = n + 1;
+        var n = clickCount.GetValueOrDefault(key);
+        clickCount[key] = n + 1;
         return lines[n % lines.Length];
     }
 

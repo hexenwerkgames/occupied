@@ -26,8 +26,10 @@ import {
   MirrorTexture,
   Node,
   PBRMaterial,
+  Quaternion,
   Plane,
   PointerEventTypes,
+  Ray,
   PointLight,
   ReflectionProbe,
   RenderTargetTexture,
@@ -37,6 +39,7 @@ import {
   SSAO2RenderingPipeline,
   StandardMaterial,
   Texture,
+  TransformNode,
   UniversalCamera,
   Vector3,
   VertexBuffer,
@@ -66,6 +69,39 @@ export interface ViewpointDto {
   pose: string | null;
 }
 
+/** A hinged part (lid): rotation about its origin, which edit 009 put on the hinge line. */
+interface Hinge {
+  base: Quaternion;
+  axis: Vector3;
+  angle: number;
+  target: number;
+  openAngle: number;
+}
+
+/** State visuals sent by Blazor (node names as in Blender). */
+export interface VisualDto {
+  hide?: string[];
+  show?: string[];
+  open?: string[];   // rotate about the node's hinge (custom props hinge_axis / open_deg)
+  close?: string[];
+  play?: string[];   // baked glTF animations (Blender NLA track name); instant = jump to the end
+  watch?: number[];  // animated only: the camera turns to this point (Blender coordinates)
+  yank?: string[];   // nodes are ripped upwards, then hidden (instant: just hidden)
+  tug?: string[];    // nodes jerk up a little and settle back (animated only)
+  plunge?: string[]; // nodes are shown, pumped up and down, pulled out and hidden again (animated only)
+  carry?: string[];  // nodes lifted out together with the plunge, then hidden
+  lamp?: number[];   // damaged ceiling lamp: [level 0..1, r, g, b, shift_m] - dim, tinted, light from one end
+  stagger?: number;  // animated only: the player nearly falls over (strength, 1 = full)
+  delay?: number;    // animated only: seconds before this visual starts (e.g. until something hits)
+}
+
+interface Motion {
+  node: TransformNode;
+  base: Vector3;
+  kind: "yank" | "tug" | "plunge" | "carry";
+  t: number;
+}
+
 export interface PickDto {
   node: string;
   interactable: string;
@@ -80,7 +116,32 @@ const LOOK_SPEED = 0.0045;          // radians per pixel of drag
 const PITCH_LIMIT = (80 * Math.PI) / 180;
 const DRAG_THRESHOLD_PX = 5;
 const TRANSITION_SECONDS = 0.7;
+const WATCH_SECONDS = 0.3;
+const WATCH_HOLD = 1.8;        // after watching an event, look back to where the player looked before
+const YANK_SECONDS = 0.35;     // plunger ripped up
+const YANK_HEIGHT = 0.55;
+const YANK_HOLD = 0.25;        // stays up in the hand a moment, then goes into the inventory
+const TUG_SECONDS = 0.3;
+const TUG_HEIGHT = 0.02;
+const PLUNGE_STROKES = 3;
+const PLUNGE_STROKE = 0.45;   // seconds per push
+const PLUNGE_DEPTH = 0.05;
+const PLUNGE_LIFT = 0.4;      // pull out of the bowl
+const PLUNGE_LIFT_HEIGHT = 0.4;
+const PLUNGE_HOLD = 0.5;
+const PLUNGE_PUSHES = PLUNGE_STROKES * PLUNGE_STROKE;
+const MOTION_SECONDS = { yank: YANK_SECONDS + YANK_HOLD, tug: TUG_SECONDS,
+                         plunge: PLUNGE_PUSHES + PLUNGE_LIFT + PLUNGE_HOLD,
+                         carry: PLUNGE_PUSHES + PLUNGE_LIFT + PLUNGE_HOLD } as const;
+const STAGGER_RISE = 0.14;     // nearly falling over: fast lurch back ...
+const STAGGER_FALL = 0.9;      // ... slow recovery
+const STAGGER_BACK = 0.07;
+const STAGGER_DOWN = 0.035;
+const STAGGER_PITCH = 0.14;    // rad, head tips back (looks up)
+const STAGGER_ROLL = 0.06;
 const TURN_SECONDS = 0.45;
+const HINGE_SECONDS = 0.6;   // time for a 180 degree swing
+const LEVEL_FOLLOW = 3;      // water surfaces ease towards their target level (1/s)
 const LOOK_STEP = (35 * Math.PI) / 180;   // one tilt step of the look pad
 const NAV_KEYS: Record<string, string> = {
   ArrowLeft: "left", a: "left", A: "left",
@@ -89,7 +150,9 @@ const NAV_KEYS: Record<string, string> = {
   ArrowDown: "down", s: "down", S: "down",
   Escape: "back", Backspace: "back",
   " ": "center",
+  Enter: "enter",
   F9: "debug",
+  "1": "1", "2": "2", "3": "3", "4": "4", "5": "5", "6": "6", "7": "7", "8": "8", "9": "9",
 };
 const TURN_PITCH_UP = (10 * Math.PI) / 180;
 const TURN_PITCH_DOWN = (30 * Math.PI) / 180;
@@ -218,12 +281,25 @@ class ToiletViewer {
   private dragging = false;
   private hovered: Node | null = null;
   private selected: Node | null = null;  // object whose action menu is open
+  private hinges = new Map<Node, Hinge>();
+  private levels = new Map<Node, { current: number; target: number }>();
+  private motions: Motion[] = [];
+  private staggerT = -1;            // < 0: no stagger running
+  private staggerStrength = 0;
+  private staggerOffset = new Vector3();
+  private eyePos = new Vector3(0.6, 1.6, 0.4);   // true eye position; the camera adds the stagger offset
+  private watchReturn: { yaw: number; pitch: number } | null = null;
+  private watchReturnAt = 0;
+  private lastUserMove = -1;           // time of the last camera input by the player
   private freeLook = false;             // drag to look around (option); default: turn arrows
   private highlight: HighlightLayer;
 
   private ceilingLight!: SpotLight;
   private fillLight!: HemisphericLight;
   private lampMaterial: PBRMaterial | null = null;
+  // damaged lamp: steady (no flicker - user feedback), faded in once
+  private lamp = { level: 1, target: 1, color: new Color3(1, 1, 1), shift: 0 };
+  private ceilingBase = new Vector3();
   private lampEmissive = 1;
   private lightOn = true;
   private offByTimer = false;
@@ -235,7 +311,7 @@ class ToiletViewer {
   // Navigation keys go to Blazor, which knows which moves the current view allows
   private readonly onKey = (e: KeyboardEvent) => {
     this.activity();
-    const nav = NAV_KEYS[e.key];
+    const nav = e.key === "Tab" ? (e.shiftKey ? "prev" : "next") : NAV_KEYS[e.key];
     if (!nav || e.repeat || (e.target as HTMLElement)?.tagName === "INPUT") return;
     e.preventDefault();
     void this.dotnet?.invokeMethodAsync("OnNavKey", nav);
@@ -248,6 +324,9 @@ class ToiletViewer {
     this.scene.ambientColor = new Color3(0, 0, 0);
 
     this.camera = new UniversalCamera("eye", new Vector3(0.6, 1.6, 0.4), this.scene);
+    // Babylon rewrites upVector from the full rotation whenever rotation.z changes (stagger roll) and then keeps
+    // that skewed vector: every later turn looked tilted. Derive up from the rotation every frame instead.
+    this.camera.updateUpVectorFromRotation = true;
     this.camera.inputs.clear();          // own drag-look, no walking
     this.camera.minZ = 0.01;
     this.camera.maxZ = 30;
@@ -274,6 +353,9 @@ class ToiletViewer {
     this.setupReflections();
     this.setupPostProcessing();
     this.setupInput();
+    for (const n of this.scene.getNodes()) if (extrasOf(n)?.["initially_hidden"]) n.setEnabled(false);
+    // the loader autoplays the first animation; baked animations only run when a state asks for them
+    for (const g of this.scene.animationGroups) g.stop();
 
     const start = this.startViewpointName();
     this.goTo(start, true);
@@ -324,13 +406,14 @@ class ToiletViewer {
     // facing: keep the viewpoint's own tilt, only turn towards what the player looked at before
     let { yaw, pitch } = yawPitchTo(vp.position, vp.target);
     if (facing) yaw = yawPitchTo(vp.position, facing).yaw;
+    this.watchReturn = null;
     if (instant) {
-      this.camera.position.copyFrom(vp.position);
+      this.eyePos.copyFrom(vp.position);
       this.yaw = yaw;
       this.pitch = pitch;
       this.tween = null;
     } else {
-      this.tween = { fromPos: this.camera.position.clone(), toPos: vp.position.clone(), fromYaw: this.yaw,
+      this.tween = { fromPos: this.restPos(), toPos: vp.position.clone(), fromYaw: this.yaw,
                      toYaw: yaw, fromPitch: this.pitch, toPitch: pitch, t: 0 };
     }
     this.currentViewpoint = name;
@@ -339,32 +422,76 @@ class ToiletViewer {
 
   /** Turns the view by 90 degrees in place (dir -1 = left, +1 = right). */
   turn(dir: number) {
-    this.activity();
-    const baseYaw = this.tween ? this.tween.toYaw : this.yaw;
+    const own = this.ownView();
+    this.userMoved();
     // Level out steep views (e.g. looking up at the vent) - turning keeps a natural eye height
-    const pitchNow = this.tween ? this.tween.toPitch : this.pitch;
-    const basePitch = pitchNow < -TURN_PITCH_UP || pitchNow > TURN_PITCH_DOWN ? TURN_LEVEL_PITCH : pitchNow;
-    const pos = this.tween ? this.tween.toPos : this.camera.position;
-    this.tween = { fromPos: this.camera.position.clone(), toPos: pos.clone(), fromYaw: this.yaw,
-                   toYaw: baseYaw + dir * (Math.PI / 2), fromPitch: this.pitch, toPitch: basePitch, t: 0,
-                   seconds: TURN_SECONDS };
+    const basePitch = own.pitch < -TURN_PITCH_UP || own.pitch > TURN_PITCH_DOWN ? TURN_LEVEL_PITCH : own.pitch;
+    // snap to the viewpoint's 90 degree grid, so an event camera (watch) never leaves a crooked heading behind
+    const vp = this.viewpoints.get(this.currentViewpoint);
+    const grid = vp ? yawPitchTo(vp.position, vp.target).yaw : 0;
+    const step = Math.PI / 2;
+    const toYaw = grid + (Math.round((own.yaw - grid) / step) + dir) * step;
+    const pos = this.tween ? this.tween.toPos : this.restPos();
+    this.tween = { fromPos: this.restPos(), toPos: pos.clone(), fromYaw: this.yaw,
+                   toYaw, fromPitch: this.pitch, toPitch: basePitch, t: 0, seconds: TURN_SECONDS };
+  }
+
+  /** Where the player itself is looking: before an event camera took over, else the current/target view. */
+  private ownView(): { yaw: number; pitch: number } {
+    if (this.watchReturn) return { ...this.watchReturn };
+    return { yaw: this.tween ? this.tween.toYaw : this.yaw, pitch: this.tween ? this.tween.toPitch : this.pitch };
+  }
+
+  /** Player input on the camera: cancels event camera, look back and lurch. */
+  private userMoved() {
+    this.activity();
+    this.lastUserMove = performance.now() / 1000;
+    this.staggerT = -1;
+    this.staggerOffset.setAll(0);
   }
 
   /** Tilts the view one step (dir -1 = up, +1 = down). */
   look(dir: number) {
-    this.activity();
-    const pitchNow = this.tween ? this.tween.toPitch : this.pitch;
-    const pitch = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, pitchNow + dir * LOOK_STEP));
-    const yaw = this.tween ? this.tween.toYaw : this.yaw;
-    const pos = this.tween ? this.tween.toPos : this.camera.position;
-    this.tween = { fromPos: this.camera.position.clone(), toPos: pos.clone(), fromYaw: this.yaw, toYaw: yaw,
+    const own = this.ownView();
+    this.userMoved();
+    const pitch = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, own.pitch + dir * LOOK_STEP));
+    const yaw = own.yaw;
+    const pos = this.tween ? this.tween.toPos : this.restPos();
+    this.tween = { fromPos: this.restPos(), toPos: pos.clone(), fromYaw: this.yaw, toYaw: yaw,
                    fromPitch: this.pitch, toPitch: pitch, t: 0, seconds: TURN_SECONDS };
+  }
+
+  /** Turns the head (not the position) towards a point, e.g. something that is falling down. */
+  watch(target: number[]) {
+    // look back to where the player was looking before, once the event is over
+    if (!this.watchReturn) {
+      this.watchReturn = { yaw: this.tween ? this.tween.toYaw : this.yaw, pitch: this.tween ? this.tween.toPitch : this.pitch };
+    }
+    this.watchReturnAt = performance.now() / 1000 + WATCH_SECONDS + WATCH_HOLD;
+    const pos = this.tween ? this.tween.toPos : this.restPos();
+    const { yaw, pitch } = yawPitchTo(pos, this.blenderToWorld(target));
+    this.tween = { fromPos: this.restPos(), toPos: pos.clone(), fromYaw: this.yaw, toYaw: yaw,
+                   fromPitch: this.pitch, toPitch: Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, pitch)), t: 0,
+                   seconds: WATCH_SECONDS };
+  }
+
+  /** Eye position without the momentary stagger offset (the camera is eyePos + offset every frame). */
+  private restPos(): Vector3 {
+    return this.eyePos.clone();
   }
 
   /** Back to the current viewpoint's own direction. */
   recenter() {
-    this.activity();
+    // hard reset: no lurch, no roll, exact viewpoint
+    this.userMoved();
     this.goTo(this.currentViewpoint);
+  }
+
+  private reported = new Set<string>();
+  private reportOnce(what: string, err: unknown) {
+    if (this.reported.has(what)) return;
+    this.reported.add(what);
+    console.error(`[scene] ${what} update failed`, err);
   }
 
   /** Goes back to another viewpoint, facing what the player was just looking at. */
@@ -377,6 +504,174 @@ class ToiletViewer {
   setFreeLook(on: boolean) {
     this.freeLook = on;
     this.canvas.style.cursor = on ? "grab" : "default";
+  }
+
+  /** Applies the look of an object state: show/hide parts, open/close hinged lids. */
+  applyVisual(v: VisualDto, animate: boolean) {
+    if (animate && v.delay) {
+      const rest = { ...v, delay: 0 };
+      const at = performance.now() / 1000;
+      window.setTimeout(() => {
+        // the player moved the camera meanwhile: show the effect, but don't grab the view
+        this.applyVisual(this.lastUserMove > at ? { ...rest, watch: undefined, stagger: undefined } : rest, true);
+      }, v.delay * 1000);
+      return;
+    }
+    // "Prefix_*" matches every node whose name starts with Prefix_
+    const byName = (name: string) => name.endsWith("*")
+      ? this.scene.getNodes().filter((n) => n.name.startsWith(name.slice(0, -1)))
+      : this.scene.getNodes().filter((n) => n.name === name);
+    for (const name of v.hide ?? []) for (const n of byName(name)) n.setEnabled(false);
+    for (const name of v.show ?? []) for (const n of byName(name)) n.setEnabled(true);
+    for (const [names, open] of [[v.open, true], [v.close, false]] as const) {
+      for (const name of names ?? []) for (const n of byName(name)) this.setHinge(n, open, animate);
+    }
+    if (v.lamp) {
+      const [level, r, g, b, shift] = v.lamp;
+      this.lamp.target = level;
+      if (!animate) this.lamp.level = level;
+      this.lamp.color = new Color3(r ?? 1, g ?? 1, b ?? 1);
+      this.lamp.shift = shift ?? 0;
+    }
+    if (animate && v.watch) this.watch(v.watch);
+    if (animate && v.stagger) { this.staggerT = 0; this.staggerStrength = v.stagger; }
+    for (const [names, kind] of [[v.yank, "yank"], [v.tug, "tug"], [v.plunge, "plunge"], [v.carry, "carry"]] as const) {
+      for (const name of names ?? []) for (const n of byName(name)) {
+        if (!(n instanceof TransformNode)) continue;
+        if (!animate) { if (kind !== "tug") n.setEnabled(false); continue; }
+        if (kind === "plunge") n.setEnabled(true);
+        // restarting a running motion: keep its rest position, not the displaced one
+        const base = this.motions.find((m) => m.node === n)?.base ?? n.position.clone();
+        this.motions = this.motions.filter((m) => m.node !== n);
+        if (kind === "carry") n.setEnabled(true);
+        this.motions.push({ node: n, base, kind, t: 0 });
+      }
+    }
+    for (const name of v.play ?? []) {
+      const g = this.scene.getAnimationGroupByName(name);
+      if (!g) continue;
+      g.stop();
+      if (animate) g.start(false, 1, g.from, g.to);
+      else { g.start(false, 1, g.to, g.to); }
+    }
+    if (this.selected && !this.selected.isEnabled()) this.selected = null;
+    this.refreshHighlight();
+  }
+
+  private setHinge(n: Node, open: boolean, animate: boolean) {
+    const tn = n as AbstractMesh;
+    let h = this.hinges.get(n);
+    if (!h) {
+      const ex = extrasOf(n) ?? {};
+      // Blender axis -> glTF local axis (x -> x, y -> -z, z -> y); the loader's root handles handedness
+      // (y: the root's z mirror flips the rotation sense, so Blender -y maps to glTF +z - checked on the bin lid)
+      const axis = { x: new Vector3(1, 0, 0), y: new Vector3(0, 0, 1), z: new Vector3(0, 1, 0) }[
+        String(ex["hinge_axis"] ?? "x") as "x" | "y" | "z"] ?? new Vector3(1, 0, 0);
+      h = { base: (tn.rotationQuaternion ?? Quaternion.Identity()).clone(), axis, angle: 0, target: 0,
+            openAngle: (Number(ex["open_deg"] ?? -90) * Math.PI) / 180 };
+      this.hinges.set(n, h);
+    }
+    h.target = open ? h.openAngle : 0;
+    if (!animate) h.angle = h.target;
+    this.applyHinge(tn, h);
+  }
+
+  private applyHinge(tn: AbstractMesh, h: Hinge) {
+    tn.rotationQuaternion = h.base.multiply(Quaternion.RotationAxis(h.axis, h.angle));
+  }
+
+  private updateHinges(dt: number) {
+    for (const [n, h] of this.hinges) {
+      if (h.angle === h.target) continue;
+      const step = (Math.PI / HINGE_SECONDS) * dt;
+      h.angle = Math.abs(h.target - h.angle) <= step ? h.target : h.angle + Math.sign(h.target - h.angle) * step;
+      this.applyHinge(n as AbstractMesh, h);
+    }
+  }
+
+  /**
+   * Sets a water surface to fill level t (0 = empty/hidden, 1 = full). The node carries a level
+   * table from Blender (level_z / level_rx / level_ry), so the surface follows the basin wall.
+   * t > 1: the surface keeps the last table entry and rises (t - 1) metres above it (room flood).
+   */
+  setLevel(name: string, t: number) {
+    for (const n of this.scene.getNodes()) {
+      if (n.name !== name) continue;
+      const l = this.levels.get(n);
+      if (l) l.target = t;
+      else this.levels.set(n, { current: t, target: t });
+      this.applyLevel(n as AbstractMesh, this.levels.get(n)!.current);
+    }
+  }
+
+  private applyLevel(m: AbstractMesh, t: number) {
+    const ex = extrasOf(m) ?? {};
+    const zs = ex["level_z"] as number[] | undefined;
+    if (!zs?.length) return;
+    m.setEnabled(t > 0.001);
+    const lerpTable = (key: string) => {
+      const table = ex[key] as number[];
+      const f = Math.max(0, Math.min(1, t)) * (table.length - 1);
+      const i = Math.min(table.length - 2, Math.floor(f));
+      return table.length === 1 ? table[0] : lerp(table[i], table[i + 1], f - i);
+    };
+    // glTF local space: Blender z -> y, Blender y -> z
+    m.position.y = lerpTable("level_z") + Math.max(0, t - 1);
+    m.scaling.x = lerpTable("level_rx");
+    m.scaling.z = lerpTable("level_ry");
+  }
+
+  /** Plunger and the like: ripped up (then gone) or a short jerk. Local y = up in glTF space. */
+  private updateMotions(dt: number) {
+    const lift = (t: number) => {
+      const k = Math.min(1, Math.max(0, (t - PLUNGE_PUSHES) / PLUNGE_LIFT));
+      return PLUNGE_LIFT_HEIGHT * (1 - Math.pow(1 - k, 3));
+    };
+    for (const m of this.motions) {
+      m.t += dt;
+      let dy = 0;
+      if (m.kind === "yank") {
+        dy = YANK_HEIGHT * (1 - Math.pow(1 - Math.min(1, m.t / YANK_SECONDS), 3));
+      } else if (m.kind === "tug") {
+        dy = m.t < TUG_SECONDS ? TUG_HEIGHT * Math.sin((Math.PI * m.t) / TUG_SECONDS) : 0;
+      } else if (m.kind === "plunge") {
+        // quick push down, slower suck back up; then out of the bowl
+        dy = m.t < PLUNGE_PUSHES ? -PLUNGE_DEPTH * Math.pow(Math.sin((Math.PI * (m.t % PLUNGE_STROKE)) / PLUNGE_STROKE), 2)
+          : lift(m.t);
+      } else {
+        dy = lift(m.t);
+      }
+      m.node.position.set(m.base.x, m.base.y + dy, m.base.z);
+      if (m.kind !== "tug" && m.t >= MOTION_SECONDS[m.kind]) { m.node.setEnabled(false); m.node.position.copyFrom(m.base); }
+    }
+    this.motions = this.motions.filter((m) => m.t < MOTION_SECONDS[m.kind]);
+  }
+
+  /** One damped lurch backwards (no shaking): fast out, slow back. Returns the extra pitch/roll. */
+  private updateStagger(dt: number): { pitch: number; roll: number } {
+    this.staggerOffset.setAll(0);
+    if (this.staggerT < 0) return { pitch: 0, roll: 0 };
+    this.staggerT += dt;
+    const t = this.staggerT;
+    const k = t < STAGGER_RISE ? Math.sin((Math.PI / 2) * (t / STAGGER_RISE))
+      : 1 - easeInOut(Math.min(1, (t - STAGGER_RISE) / STAGGER_FALL));
+    if (t >= STAGGER_RISE + STAGGER_FALL) this.staggerT = -1;
+    const a = k * this.staggerStrength;
+    const back = new Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    this.staggerOffset.copyFrom(back.scale(STAGGER_BACK * a)).addInPlaceFromFloats(0, -STAGGER_DOWN * a, 0);
+    return { pitch: -STAGGER_PITCH * a, roll: STAGGER_ROLL * a };
+  }
+
+  private updateLevels(dt: number) {
+    for (const [n, l] of this.levels) {
+      if (Math.abs(l.target - l.current) < 1e-4) continue;
+      l.current += (l.target - l.current) * Math.min(1, dt * LEVEL_FOLLOW);
+      this.applyLevel(n as AbstractMesh, l.current);
+    }
+  }
+
+  eyeHeight(): number {
+    return this.eyePos.y;
   }
 
   /** Closes the action menu highlight. */
@@ -485,6 +780,7 @@ class ToiletViewer {
     this.ceilingLight.specular = CEILING_LIGHT_COLOR;
     this.ceilingLight.intensity = CEILING_LIGHT_INTENSITY;
     this.ceilingLight.radius = 0.25;
+    this.ceilingBase.copyFrom(this.ceilingLight.position);
     this.ceilingLight.shadowMinZ = 0.05;
     this.ceilingLight.shadowMaxZ = 3;
     this.ceilingLight.excludedMeshes = s.meshes.filter(isCeilingLevel);
@@ -494,9 +790,12 @@ class ToiletViewer {
     sg.bias = 0.002;
     sg.normalBias = 0.04;    // grazing light on vertical faces (flush buttons, door, bin) -> acne stripes below this
     sg.darkness = 0.15;
-    // Flat wall-mounted parts (door, flush plate) self-shadow in stripes under grazing light and
-    // cast no visible shadow anyway, so they only receive.
-    for (const m of s.meshes) if (!isStructure(m) && !/^(Door|Flush)/.test(m.name)) sg.addShadowCaster(m, false);
+    // Flat parts that can stand vertical (door, flush plate, opened lids) self-shadow in stripes under
+    // grazing light and cast no visible shadow anyway, so they only receive. Water is transparent.
+    for (const m of s.meshes) {
+      if (isStructure(m) || /^(Door|Flush)|Water/.test(m.name) || extrasOf(m)?.["hinge_axis"]) continue;
+      sg.addShadowCaster(m, false);
+    }
 
     // Corridor light behind the door: only leaks in through the floor gap
     // Placed low: stands in for light bouncing off the corridor floor, so the strip reaches into the room
@@ -533,6 +832,7 @@ class ToiletViewer {
   }
 
   setLight(on: boolean, byTimer = false) {
+    if (on) this.lastActivity = performance.now() / 1000;   // otherwise the sensor switches it off again at once
     if (on === this.lightOn) return;
     this.lightOn = on;
     this.offByTimer = !on && byTimer;
@@ -546,12 +846,13 @@ class ToiletViewer {
 
   private activity() {
     this.lastActivity = performance.now() / 1000;
+    this.watchReturn = null;   // the player looks around on their own: no automatic look back
     if (!this.lightOn && this.offByTimer) this.setLight(true);
   }
 
   // Steady light, no flicker (user feedback: flicker is tiring). On/off only via motion sensor or toggle.
   private lightLevel(): number {
-    return this.lightOn ? 1 : 0;
+    return this.lightOn ? this.lamp.level : 0;
   }
 
   // --- mirror & reflections -------------------------------------------------
@@ -730,8 +1031,14 @@ class ToiletViewer {
     this.highlight.removeAllMeshes();
     const n = this.selected ?? this.hovered;
     if (!n) return;
-    const meshes = n instanceof Mesh ? [n, ...n.getChildMeshes()] : (n as AbstractMesh).getChildMeshes?.() ?? [];
-    for (const m of meshes) if (m instanceof Mesh) this.highlight.addMesh(m, new Color3(1, 0.85, 0.4));
+    // An object can consist of several parts (faucet body, lever, spout): highlight all of them
+    const id = extrasOf(n)?.["interactable"];
+    const roots = id ? this.scene.getNodes().filter((x) => extrasOf(x)?.["interactable"] === id) : [n];
+    for (const r of roots) {
+      if (!r.isEnabled()) continue;
+      const meshes = r instanceof Mesh ? [r, ...r.getChildMeshes()] : (r as AbstractMesh).getChildMeshes?.() ?? [];
+      for (const m of meshes) if (m instanceof Mesh) this.highlight.addMesh(m, new Color3(1, 0.85, 0.4));
+    }
   }
 
   private setHover(n: Node | null) {
@@ -744,7 +1051,62 @@ class ToiletViewer {
   }
 
   private pick(x: number, y: number) {
-    const n = this.interactableAt(x, y);
+    this.pickNode(this.interactableAt(x, y));
+  }
+
+  /** Keyboard: highlight the next/previous object in view (left to right); Enter then opens its menu. */
+  cycleTarget(dir: number) {
+    this.activity();
+    const vp = this.camera.viewport;
+    const transform = this.scene.getTransformMatrix();
+    const eye = this.camera.globalPosition;
+    const forward = this.camera.getDirection(Vector3.Forward());
+    const found = new Map<string, { node: Node; x: number }>();
+    for (const m of this.scene.meshes) {
+      if (!m.isEnabled() || !m.isVisible || !m.isPickable) continue;
+      const owner = this.interactableOf(m);
+      const id = owner && String(extrasOf(owner)?.["interactable"]);
+      if (!owner || !id || found.has(id)) continue;
+      const c = m.getBoundingInfo().boundingBox.centerWorld;
+      if (Vector3.Dot(c.subtract(eye), forward) <= 0.05) continue;       // behind the eye
+      const p = Vector3.Project(c, Matrix.Identity(), transform, vp);  // x, y in 0..1 (z is not needed)
+      if (p.x < 0.03 || p.x > 0.97 || p.y < 0.03 || p.y > 0.97) continue;
+      // visible = nothing else in front of it
+      const d = c.subtract(eye);
+      const hit = this.scene.pickWithRay(new Ray(eye, d.normalizeToNew(), d.length() + 0.01),
+        (x) => x.isPickable && x.isEnabled() && x.isVisible);
+      if (hit?.pickedMesh && this.interactableOf(hit.pickedMesh) !== owner &&
+          String(extrasOf(this.interactableOf(hit.pickedMesh))?.["interactable"]) !== id) continue;
+      found.set(id, { node: owner, x: p.x });
+    }
+    const list = [...found.values()].sort((a, b) => a.x - b.x);
+    if (list.length === 0) { this.setHover(null); return; }
+    const curId = this.hovered && extrasOf(this.hovered)?.["interactable"];
+    const i = list.findIndex((e) => extrasOf(e.node)?.["interactable"] === curId);
+    const next = i < 0 ? (dir > 0 ? 0 : list.length - 1) : (i + dir + list.length) % list.length;
+    this.setHover(list[next].node);
+  }
+
+  /** Keyboard: open the menu of the highlighted object. */
+  pickHovered() {
+    if (this.hovered) this.pickNode(this.hovered);
+  }
+
+  private interactableOf(m: Node | null): Node | null {
+    let n: Node | null = m;
+    while (n && n !== this.root) {
+      if (extrasOf(n)?.["interactable"]) return n;
+      n = n.parent;
+    }
+    return null;
+  }
+
+  /** Debug: tap an object by its interactable name. */
+  pickInteractable(id: string) {
+    this.pickNode(this.scene.getNodes().find((n) => n.isEnabled() && extrasOf(n)?.["interactable"] === id) ?? null);
+  }
+
+  private pickNode(n: Node | null) {
     this.selected = n;
     this.refreshHighlight();
     if (!n) {
@@ -762,27 +1124,56 @@ class ToiletViewer {
 
   private update(dt: number) {
     const now = performance.now() / 1000;
+    // a failing effect must never freeze the camera
+    for (const [name, step] of [["hinges", () => this.updateHinges(dt)], ["levels", () => this.updateLevels(dt)],
+                                 ["motions", () => this.updateMotions(dt)]] as const) {
+      try { step(); } catch (err) { this.reportOnce(name, err); }
+    }
+    if (this.watchReturn && !this.tween && now >= this.watchReturnAt) {
+      const r = this.watchReturn;
+      this.watchReturn = null;
+      const pos = this.restPos();
+      this.tween = { fromPos: pos.clone(), toPos: pos.clone(), fromYaw: this.yaw, toYaw: r.yaw,
+                     fromPitch: this.pitch, toPitch: r.pitch, t: 0, seconds: TURN_SECONDS };
+    }
 
     if (this.tween) {
       const tw = this.tween;
       tw.t = Math.min(1, tw.t + dt / (tw.seconds ?? TRANSITION_SECONDS));
       const k = easeInOut(tw.t);
-      Vector3.LerpToRef(tw.fromPos, tw.toPos, k, this.camera.position);
+      Vector3.LerpToRef(tw.fromPos, tw.toPos, k, this.eyePos);
       this.yaw = lerpAngle(tw.fromYaw, tw.toYaw, k);
       this.pitch = lerp(tw.fromPitch, tw.toPitch, k);
       if (tw.t >= 1) this.tween = null;
     }
-    this.camera.rotation.set(this.pitch, this.yaw, 0);
+    let st = { pitch: 0, roll: 0 };
+    try {
+      st = this.updateStagger(dt);
+    } catch (err) {
+      this.staggerT = -1;
+      this.staggerOffset.setAll(0);
+      this.reportOnce("stagger", err);
+    }
+    this.camera.position.copyFrom(this.eyePos).addInPlace(this.staggerOffset);
+    this.camera.rotation.set(this.pitch + st.pitch, this.yaw, st.roll);
 
     if (this.motionSensor && this.lightOn && now - this.lastActivity > this.motionTimeout) {
       this.setLight(false, true);
     }
 
+    this.lamp.level += (this.lamp.target - this.lamp.level) * Math.min(1, dt * 1.5);
     const level = this.lightLevel();
+    const damaged = this.lamp.target < 1;
     this.ceilingLight.intensity = CEILING_LIGHT_INTENSITY * level;
-    this.fillLight.intensity = FILL_INTENSITY * level;
+    // a damaged lamp: the fill light drops much more -> hard, creepy contrast; light only from one end
+    this.fillLight.intensity = FILL_INTENSITY * level * (damaged ? level : 1);
+    this.ceilingLight.diffuse = damaged ? CEILING_LIGHT_COLOR.multiply(this.lamp.color) : CEILING_LIGHT_COLOR;
+    this.ceilingLight.position.copyFrom(this.ceilingBase).addInPlaceFromFloats(this.lamp.shift, 0, 0);
     this.scene.environmentIntensity = ENV_INTENSITY * level + 0.005;
-    if (this.lampMaterial) this.lampMaterial.emissiveIntensity = this.lampEmissive * Math.max(level, 0.02);
+    if (this.lampMaterial) {
+      this.lampMaterial.emissiveIntensity = this.lampEmissive * Math.max(level, 0.02);
+      if (damaged) this.lampMaterial.emissiveColor = this.lamp.color;
+    }
   }
 
   get viewpointName() {
@@ -799,7 +1190,7 @@ class ToiletViewer {
     const p = this.blenderToWorld(pos);
     const { yaw, pitch } = yawPitchTo(p, this.blenderToWorld(target));
     this.tween = null;
-    this.camera.position.copyFrom(p);
+    this.eyePos.copyFrom(p);
     this.yaw = yaw;
     this.pitch = pitch;
   }
@@ -829,6 +1220,7 @@ export async function init(canvas: HTMLCanvasElement, dotnet: DotNetRef | null, 
     viewpoints: vps.map((v) => v.name),
     scene: viewer.babylonScene,
     lookFrom: (pos: number[], target: number[]) => viewer?.lookFrom(pos, target),
+    pick: (id: string) => viewer?.pickInteractable(id),
   };
   return vps;
 }
@@ -859,6 +1251,27 @@ export function back(name: string) {
 
 export function setFreeLook(on: boolean) {
   viewer?.setFreeLook(on);
+}
+
+export function applyVisual(v: VisualDto, animate: boolean) {
+  viewer?.applyVisual(v, animate);
+}
+
+/** Eye height of the player above the floor (Blender z, metres), without the momentary lurch. */
+export function eyeHeight(): number {
+  return viewer?.eyeHeight() ?? 1.6;
+}
+
+export function setLevel(name: string, t: number) {
+  viewer?.setLevel(name, t);
+}
+
+export function cycleTarget(dir: number) {
+  viewer?.cycleTarget(dir);
+}
+
+export function pickHovered() {
+  viewer?.pickHovered();
 }
 
 export function clearSelection() {

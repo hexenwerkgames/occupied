@@ -23,7 +23,13 @@ public static class RoomRules
     {
         ["door"] = "Tür",
         ["door_handle"] = "Türdrücker",
-        ["square_spindle"] = "Vierkant (Knauf fehlt)",
+        ["square_spindle"] = "Vierkant (Drehknauf fehlt)",
+        ["square_spindle@knob_on"] = "Drehknauf",
+        ["door_wedge"] = "Keil unter der Tür",
+        ["sink_chunk"] = "Stück vom Waschbecken",
+        ["floor_cracks"] = "Gesprungene Fliese",
+        ["ceiling_lamp@damaged"] = "Kaputte Deckenleuchte",
+        ["door@open"] = "Offene Tür",
         ["toilet"] = "WC",
         ["toilet_seat"] = "Klobrille",
         ["toilet_lid"] = "Klodeckel",
@@ -45,9 +51,18 @@ public static class RoomRules
         ["vent_grille"] = "Lüftungsgitter",
         ["ceiling_lamp"] = "Deckenleuchte",
         ["coin"] = "50-Cent-Münze",
+        ["door_knob"] = "Drehknauf",
+        ["mirror_shard"] = "Spiegelscherbe",
+        ["spring_rod"] = "Federstange",
+        ["floor_water"] = "Pfütze",
+        ["paper_holder_fallen"] = "Abgerissener Halter",
+        ["wall_holes"] = "Dübellöcher",
     };
 
     public static string LabelForViewpoint(string name) => ViewpointLabels.GetValueOrDefault(name, name);
 
-    public static string LabelForObject(string interactable) => ObjectLabels.GetValueOrDefault(interactable, interactable);
+    /// <summary>Display name; a key "interactable@state" overrides it for that state.</summary>
+    public static string LabelForObject(string interactable, string? state = null) =>
+        state is not null && ObjectLabels.TryGetValue($"{interactable}@{state}", out var byState)
+            ? byState : ObjectLabels.GetValueOrDefault(interactable, interactable);
 }

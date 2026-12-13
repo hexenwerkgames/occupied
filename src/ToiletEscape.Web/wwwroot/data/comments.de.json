@@ -6,7 +6,14 @@
   },
 
   "event": {
-    "light_off_timer": ["Hallo? Licht?\nSogar der Bewegungsmelder vergisst, dass ich hier bin."]
+    "light_off_timer": ["Hallo? Licht?\nSogar der Bewegungsmelder vergisst, dass ich hier bin."],
+    "sink_almost_full": ["Das Becken ist gleich voll.\nVielleicht sollte ich … ach was."],
+    "flood_ankles": ["Nasse Socken. Großartig.\nDas Wasser steht jetzt im ganzen Raum."],
+    "flood_knees": ["Bis zu den Knien. Das hört nicht von alleine auf.\nIrgendwer sollte den Hahn zudrehen. Ich zum Beispiel."],
+    "flood_waist": ["Hüfthoch. Irgendwas treibt an mir vorbei. Ich will nicht wissen, was.\nWenn ich nicht bald was tue, wird das hier mein letzter Arbeitstag."],
+    "flood_chin": ["Das Wasser steht mir bis zum Kinn.\nHallo? HALLO?!"],
+    "sink_overflow": ["Es läuft über!\nDas Wasser klatscht auf die Fliesen."],
+    "floor_spreading": ["Der ganze Boden schwimmt.\nUnter der Tür läuft nichts raus. Natürlich nicht."]
   },
 
   "click": {
@@ -16,11 +23,25 @@
       "Die Tür geht nach außen auf. Irgendwas klemmt davor."
     ],
     "door_handle": [
-      "Der Drücker bewegt sich, aber sonst passiert nichts.",
+      "Der Drücker bewegt sich, aber der Riegel hält. Abgeschlossen.",
       "Klack. Klack. Nichts."
     ],
+    "square_spindle@knob_on": [
+      "Der Drehknauf sitzt. Tropft noch ein bisschen.",
+      "Der Riegel ist offen. Nur die Tür hat das noch nicht gemerkt."
+    ],
+    "sink_chunk": ["Ein Stück Waschbecken. Liegt da, als hätte es nie dazugehört."],
+    "floor_cracks": ["Die Fliese ist gesprungen. Da ist der Spiegel aufgeschlagen.\nDer Hausmeister wird das bestimmt mir zuschreiben. Falls er mich bemerkt."],
+    "ceiling_lamp@damaged": ["Die Röhre brummt. Nur ein Ende leuchtet, grünlich.\nSo sieht man wenigstens nicht, wie blass ich bin."],
+    "door_wedge": [
+      "Ein Holzkeil. Von außen unter die Tür getreten.\nJemand hat sich richtig Mühe gegeben.",
+      "Der Spalt ist kaum höher als ein Bleistift. Da passt nur was Dünnes durch."
+    ],
+    "door_wedge@away": [
+      "Der Keil liegt im Flur. Da gehört er auch hin."
+    ],
     "square_spindle": [
-      "Da fehlt der Knauf. Nur ein Vierkant guckt raus.",
+      "Hier gehört der Drehknauf für den Riegel hin. Nur ein Vierkant guckt raus.",
       "Mit den Fingern krieg ich den nicht gedreht.\nIch bräuchte irgendwas zum Draufstecken."
     ],
     "toilet": [
@@ -94,8 +115,28 @@
       "Neonlicht mit Bewegungsmelder.\nWenn ich zu lange stillhalte, geht es aus."
     ],
     "coin": [
-      "Fünfzig Cent. Passt genau in einen Schraubenschlitz."
-    ]
+      "Fünfzig Cent. Die lag die ganze Zeit unter dem Pümpel."
+    ],
+
+    "trash_bin@open": ["Der Deckel steht offen. Riecht nach kaltem Kaffee."],
+    "trash_bin@closed": ["Der Mülleimer. Da drin klappert was.", "Der Deckel geht nur übers Pedal auf."],
+    "faucet@on": ["Das Wasser läuft. Kalt."],
+    "plunger@loosening": ["Er sitzt schon etwas lockerer."],
+    "toilet_lid@open": ["Der Deckel ist offen. Lieber nicht zu genau hinsehen."],
+    "soap@taken": ["Weg. Die hab ich eingesteckt."],
+    "mirror@crooked_other": ["Jetzt hängt er zur anderen Seite schief.\nDas ist noch schlimmer."],
+    "mirror@broken": ["Sieben Jahre Pech. Mindestens.", "Überall Scherben. Vorsicht beim Hinknien."],
+    "mirror_shard": ["Eine lange Scherbe. Scharfkantig."],
+    "toilet_paper@taken": ["Da hing mal Klopapier."],
+    "paper_holder@ripped": ["Der Halter liegt am Boden. Zwei Löcher in der Wand.\nDas fällt bestimmt keinem auf."],
+    "paper_holder_fallen": ["Der Halter liegt am Boden. Die Arme sind aus Vierkantrohr."],
+    "wall_holes": ["Zwei Dübellöcher. Das fällt bestimmt keinem auf."],
+    "vent_grille@open": ["Ein schwarzes Loch in der Decke. Ganz hinten liegt was Helles.\nUnd von irgendwo kommen Stimmen."],
+    "door_knob": ["Da unten im Wasser glänzt was Rundes.\nIst das … ein Drehknauf?"],
+    "door_knob@taken": ["Nichts mehr da."],
+    "spring_rod": ["Die Federstange vom Halter. Liegt einfach so rum."],
+    "spring_rod@taken": ["Nichts mehr da."],
+    "floor_water": ["Eine Pfütze. Sie wird größer.", "Meine Schuhe sind nass."]
   },
 
   "fallback": ["Nichts Besonderes."]

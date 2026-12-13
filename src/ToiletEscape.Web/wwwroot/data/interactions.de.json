@@ -1,5 +1,12 @@
 {
-  "_doc": "Navigation and action menu. views: per viewpoint (VP_* empty in Blender). turn = show turn arrows; back = viewpoint for the back button, back_label = its text; look_moves = 'Ansehen' may walk to the object's inspect view (false while standing on the lid). actions: per 'interactable', shown in the menu after tapping the object. do: look = go to the inspect view + comment from comments.de.json; goto = move to target; say = show text. only_at / not_at: viewpoints where the action is offered / hidden.",
+  "_doc": [
+    "views: per viewpoint. turn = turning allowed; back/back_label = back button; look_moves = 'Ansehen' may walk to inspect_views.",
+    "aliases: parts that share another object's menu and state.",
+    "initial_state: object states at game start. visuals: per object and state, what the scene shows (hide/show nodes, 'Prefix_*' = all nodes with that prefix; open/close hinged lids; play = baked Blender animation, NLA track name; watch = point the camera turns to; yank/tug = nodes ripped up / jerked; plunge = nodes shown, pumped up and down, pulled out and hidden; carry = nodes lifted out with the plunge; stagger = player nearly falls (0..1); delay = seconds before the visual starts).",
+    "items: inventory items (name, icon, text shown when tapped).",
+    "actions: per interactable. Conditions: if {object: state | !state}, has/lacks item, only_at/not_at viewpoints.",
+    "Effects: set {object: state}, give/take items. Response: do = look (inspect view + comment) | goto (target) | say (text, optional)."
+  ],
 
   "views": {
     "VP_Center":       { "turn": true, "look_moves": true },
@@ -13,60 +20,398 @@
   "inspect_views": {
     "sink": "VP_Sink", "faucet": "VP_Sink", "soap": "VP_Sink", "mirror": "VP_Sink",
     "siphon": "VP_Sink", "angle_valve": "VP_Sink",
-    "trash_bin": "VP_CrouchBin", "trash_lid": "VP_CrouchBin", "trash_pedal": "VP_CrouchBin",
+    "trash_bin": "VP_CrouchBin",
     "toilet": "VP_CrouchToilet", "toilet_seat": "VP_CrouchToilet", "toilet_lid": "VP_CrouchToilet",
     "flush_plate": "VP_CrouchToilet", "paper_holder": "VP_CrouchToilet",
     "paper_holder_rod": "VP_CrouchToilet", "toilet_paper": "VP_CrouchToilet",
     "toilet_brush": "VP_CrouchToilet"
   },
 
+  "aliases": {
+    "trash_lid": "trash_bin",
+    "trash_pedal": "trash_bin",
+    "paper_holder_rod": "toilet_paper"
+  },
+
+  "initial_state": {
+    "toilet_lid": "closed",
+    "faucet": "off",
+    "soap": "on_sink",
+    "plunger": "stuck",
+    "coin": "under_plunger",
+    "toilet_brush": "in_holder",
+    "trash_bin": "closed",
+    "trash_contents": "full",
+    "mirror": "crooked",
+    "mirror_seen": "no",
+    "mirror_shard": "none",
+    "toilet_paper": "stuck",
+    "paper_holder": "mounted",
+    "spring_rod": "in_holder",
+    "sink_drain": "open",
+    "paper_holder_fallen": "none",
+    "vent_grille": "closed",
+    "door_knob": "in_toilet",
+    "square_spindle": "bare",
+    "door_wedge": "stuck",
+    "vent_note": "inside",
+    "sink_damage": "intact",
+    "floor_cracks": "none",
+    "ceiling_lamp": "ok",
+    "door": "locked"
+  },
+
+  "visuals": {
+    "toilet_lid":   { "open": { "open": ["Toilet_Lid"] }, "closed": { "close": ["Toilet_Lid"] } },
+    "trash_bin":    { "open": { "open": ["TrashBin_Lid"] }, "closed": { "close": ["TrashBin_Lid"] } },
+    "faucet":       { "on": { "show": ["Faucet_Water"] }, "off": { "hide": ["Faucet_Water"] } },
+    "soap":         { "taken": { "hide": ["Soap"] } },
+    "mirror":       { "crooked": { "close": ["Mirror", "Mirror_Frame"] },
+                      "crooked_other": { "open": ["Mirror", "Mirror_Frame"] },
+                      "broken": { "hide": ["Mirror", "Mirror_Frame"], "show": ["MirrorFall_*"], "play": ["MirrorFall"], "delay": 0.35,
+                                  "watch": [1.05, 0.42, 0.75] } },
+    "mirror_shard": { "lying": { "show": ["MirrorShard"] }, "taken": { "hide": ["MirrorShard"] } },
+    "paper_holder": { "ripped": { "hide": ["PaperHolder_Plate", "PaperHolder_ArmL", "PaperHolder_ArmR", "PaperHolder_Rod", "ToiletPaperRoll"],
+                                  "show": ["PaperHolder_Holes"] } },
+    "spring_rod":   { "on_floor": { "show": ["PaperHolder_RodFloor"] }, "taken": { "hide": ["PaperHolder_RodFloor"] } },
+    "paper_holder_fallen": { "lying": { "show": ["PaperHolder_Fallen"] }, "taken": { "hide": ["PaperHolder_Fallen"] } },
+    "vent_grille":  { "open": { "hide": ["Vent_Frame", "Vent_Slat*", "Vent_Screw*"] } },
+    "sink_drain":   { "clogged": { "show": ["Sink_Clog"] }, "open": { "hide": ["Sink_Clog"] } },
+    "plunger":      { "loosening": { "tug": ["Plunger_Cup", "Plunger_Stick"], "stagger": 0.25 },
+                      "taken": { "yank": ["Plunger_Cup", "Plunger_Stick"], "stagger": 1, "watch": [1.22, 0.1, 0.55] },
+                      "broken": { "hide": ["Plunger_Cup", "Plunger_Stick"] } },
+    "coin":         { "taken": { "hide": ["Coin_50ct"] } },
+    "door_knob":    { "taken": { "hide": ["Toilet_DoorKnob"] },
+                      "mounted": { "hide": ["Toilet_DoorKnob"], "show": ["Door_KnobMounted"] } },
+    "door_wedge":   { "away": { "hide": ["Door_Wedge"], "show": ["Door_WedgeAway"] } },
+    "door":         { "open": { "open": ["Door"], "watch": [0.0, 0.7, 1.2] } },
+    "trash_contents": { "searched": { "hide": ["TrashBin_Contents"] } },
+    "toilet_brush": { "taken": { "hide": ["Brush_Handle", "Brush_Knob", "Brush_Head", "Brush_Behind"] },
+                      "behind_toilet": { "hide": ["Brush_Handle", "Brush_Knob", "Brush_Head"], "show": ["Brush_Behind"] } },
+    "sink_damage":  { "cracked": { "show": ["Sink_Cracks"], "delay": 1.02 },
+                      "broken": { "show": ["Sink_Cracks", "Sink_ChunkFloor"], "hide": ["Sink_Chunk"], "stagger": 0.25 } },
+    "floor_cracks": { "cracked": { "show": ["Floor_Cracks"], "delay": 1.64 } },
+    "ceiling_lamp": { "damaged": { "open": ["Lamp_Panel"], "lamp": [0.3, 0.78, 1.0, 0.8, 0.22] } }
+  },
+
+  "items": {
+    "coin":         { "name": "50-Cent-Münze", "icon": "🪙", "text": "Fünfzig Cent. Der Rand passt genau in einen Schraubenschlitz." },
+    "soap":         { "name": "Seife", "icon": "🧼", "text": "Ein Stück Seife. Rutschig. Macht alles rutschig, was zu eng ist." },
+    "wood_splinter": { "name": "Holzspan", "icon": "🪵", "text": "Was vom Pümpelstiel übrig ist: lang, dünn, splittrig.\nFlach genug für fast jeden Spalt." },
+    "toilet_brush": { "name": "Klobürste", "icon": "🧹", "text": "Die Klobürste. Ein Stiel ist ein Stiel." },
+    "plunger":      { "name": "Pümpel", "icon": "🪠", "text": "Gummi am Stiel. Saugt sich an allem fest." },
+    "paper_towels": { "name": "Papierhandtücher", "icon": "📃", "text": "Ein Bündel feuchter Papierhandtücher." },
+    "coffee_cup":   { "name": "Kaffeebecher", "icon": "☕", "text": "Ein leerer Pappbecher. Auf dem Deckel steht mein Name.\nFalsch geschrieben." },
+    "paperclip":    { "name": "Büroklammer", "icon": "📎", "text": "Eine Büroklammer. Lässt sich aufbiegen." },
+    "hair_tie":     { "name": "Haargummi", "icon": "➰", "text": "Ein ausgeleiertes Haargummi." },
+    "toilet_paper": { "name": "Klopapier", "icon": "🧻", "text": "Eine fast volle Rolle Klopapier. Zweilagig. Immerhin." },
+    "mirror_shard": { "name": "Spiegelscherbe", "icon": "🔪", "text": "Scharf. Ich sehe mich darin immer noch nicht." },
+    "spring_rod":   { "name": "Federstange", "icon": "🥢", "text": "Die Federstange vom Klopapierhalter. Lässt sich zusammendrücken." },
+    "paper_holder": { "name": "Klopapierhalter", "icon": "🔩", "text": "Der abgerissene Halter. Die Arme sind aus Vierkantrohr.\nWürde vielleicht auf etwas Vierkantiges passen. Knapp." },
+    "note":         { "name": "Zettel", "icon": "📝", "text": "Vergilbt, mit Kuli geschrieben:\n„Wenn du das hier findest: Mich haben sie auch hier eingesperrt.\nDu bist nicht allein. – M.“" },
+    "door_knob":    { "name": "Drehknauf", "icon": "🔘", "text": "Der Drehknauf vom Türriegel. Tropfnass.\nInnen ein Vierkantloch. Passt bestimmt auf den Stift an der Tür." },
+    "printout":     { "name": "Ausdruck", "icon": "📄", "text": "Ein zerknülltes Meme. Ein Foto von mir aus dem letzten Teammeeting.\nDarunter: „Wenn du im Meeting was sagst und keiner reagiert.“" }
+  },
+
   "default_actions": [
     { "label": "Ansehen", "do": "look" }
   ],
 
+  "ending": {
+    "title": "Draußen.",
+    "text": "Die Tür schwingt auf. Der Flur ist leer.\nAus der Teeküche Lachen. Jemand fragt: „Sag mal, wo ist eigentlich …?“\n„Wer?“\n„Ach, egal.“",
+    "report_title": "Hausmeister-Protokoll, Toilette 2. OG",
+    "report": [
+      { "if": { "mirror": "broken" }, "text": "Spiegel: zerbrochen." },
+      { "if": { "paper_holder": "ripped" }, "text": "Klopapierhalter: aus der Wand gerissen." },
+      { "if": { "vent_grille": "open" }, "text": "Lüftungsgitter: abgeschraubt." },
+      { "if": { "sink_drain": "clogged" }, "text": "Waschbecken: mit Papier verstopft." },
+      { "if": { "plunger": "taken" }, "text": "Pümpel: nicht auffindbar." },
+      { "if": { "plunger": "broken" }, "text": "Pümpel: Stiel abgebrochen. Gummi unauffindbar." },
+      { "if": { "toilet_brush": "behind_toilet" }, "text": "Klobürste: hinter dem WC." },
+      { "if": { "trash_contents": "searched" }, "text": "Mülleimer: durchwühlt." },
+      { "if": { "soap": "taken" }, "text": "Seife: fehlt." },
+      { "if": { "sink_damage": "cracked" }, "text": "Waschbecken: gesprungen." },
+      { "if": { "sink_damage": "broken" }, "text": "Waschbecken: Stück vom Rand abgebrochen." },
+      { "if": { "floor_cracks": "cracked" }, "text": "Bodenfliese: gesprungen." },
+      { "if": { "ceiling_lamp": "damaged" }, "text": "Deckenleuchte: defekt. Leuchtet jetzt grün." },
+      { "if": { "door_wedge": "away" }, "text": "Türkeil im Flur. Herkunft unbekannt." },
+      { "if": { "mirror": "!broken" }, "text": "Spiegel: hing schief." },
+      { "text": "Verursacher: unbekannt. Es war ja niemand drin." }
+    ],
+    "footer": "Ende von Teil 1.",
+    "restart": "Nochmal von vorn"
+  },
+
+  "game_over": {
+    "title": "Abgesoffen.",
+    "text": "Das Wasser steht bis unter die Decke. Draußen gurgelt die Kaffeemaschine.\nAm nächsten Morgen fragt jemand im Flur: „Hat heute eigentlich jemand …“\n„Was?“\n„Ach, egal.“",
+    "report_title": "Hausmeister-Protokoll, Toilette 2. OG",
+    "report": [
+      { "text": "Raum: geflutet. Wasserschaden bis ins 1. OG." },
+      { "if": { "sink_drain": "clogged" }, "text": "Ursache: Waschbecken mit Papier verstopft, Hahn offen." },
+      { "if": { "mirror": "broken" }, "text": "Spiegel: zerbrochen." },
+      { "if": { "mirror": "!broken" }, "text": "Spiegel: hing schief." },
+      { "text": "Personenschaden: keiner. Es war ja niemand drin." }
+    ],
+    "footer": "Game Over.",
+    "restart": "Nochmal von vorn"
+  },
+
+  "touch": {
+    "sink": [
+      { "label": "Anfassen", "if": { "sink_damage": "cracked" }, "set": { "sink_damage": "broken" },
+        "text": "Es knackt. Ein Stück vom Beckenrand bricht ab und poltert auf die Fliesen.\nDer Spiegel hat gute Vorarbeit geleistet." }
+    ]
+  },
+
   "actions": {
     "door": [
       { "label": "Ansehen", "do": "look" },
-      { "label": "Klopfen", "do": "say", "text": "Ich klopfe. Draußen wird kurz gelacht.\nDann nichts mehr." },
-      { "label": "Durch den Türspalt schauen", "do": "goto", "target": "VP_DoorGap", "not_at": ["VP_DoorGap", "VP_ToiletLid"] }
+      { "label": "Klopfen", "text": "Ich klopfe. Draußen wird kurz gelacht.\nDann nichts mehr." },
+      { "label": "Durch den Türspalt schauen", "do": "goto", "target": "VP_DoorGap", "not_at": ["VP_DoorGap", "VP_ToiletLid"],
+        "if": { "door_wedge": "stuck" },
+        "text": "Ich lege mich auf die Fliesen. Unter der Tür: Licht aus dem Flur.\nUnd ein Holzkeil. Von außen drunter getreten, bis zum Anschlag." },
+      { "label": "Durch den Türspalt schauen", "do": "goto", "target": "VP_DoorGap", "not_at": ["VP_DoorGap", "VP_ToiletLid"],
+        "if": { "door_wedge": "away" },
+        "text": "Der Keil liegt draußen im Flur. Sonst: niemand." },
+      { "label": "Tür öffnen", "if": { "door": "locked" },
+        "text": "Ich drücke den Griff. Die Falle geht auf, aber der Riegel sitzt.\nAbgeschlossen. Und den Drehknauf für den Riegel hat jemand abgezogen." },
+      { "label": "Tür öffnen", "if": { "door": "unlocked", "door_wedge": "stuck" },
+        "text": "Ich drücke den Griff runter. Die Tür gibt einen Millimeter nach – und sitzt fest.\nUnten klemmt etwas." },
+      { "label": "Tür öffnen", "do": "ending", "if": { "door": "unlocked", "door_wedge": "away" }, "set": { "door": "open" },
+        "text": "Ich drücke den Griff runter. Die Tür schwingt auf." }
     ],
+
+    "ceiling_lamp": [
+      { "label": "Ansehen", "do": "look" },
+      { "label": "Gegen die Abdeckung tippen", "only_at": ["VP_ToiletLid"], "if": { "ceiling_lamp": "ok" },
+        "set": { "ceiling_lamp": "damaged" },
+        "text": "Ich tippe gegen die Abdeckung. Sie rutscht aus der Halterung und schlägt gegen die Röhre. Knack.\nJetzt leuchtet nur noch ein Ende. Trüb. Grünlich. Wie im Krankenhauskeller." }
+    ],
+    "sink_chunk": [
+      { "label": "Ansehen", "do": "look" },
+      { "label": "Wieder dranhalten", "text": "Ich halte das Stück an die Bruchkante. Passt perfekt.\nHält aber nicht. Wie so vieles hier." }
+    ],
+    "door_wedge": [
+      { "label": "Ansehen", "do": "look" },
+      { "label": "Mit den Fingern wegschieben", "if": { "door_wedge": "stuck" },
+        "text": "Unter die Tür passen nur meine Fingernägel.\nDer Keil bewegt sich nicht. Die Nägel schon." },
+      { "label": "Mit der Federstange wegschieben", "has": "spring_rod", "if": { "door_wedge": "stuck" },
+        "set": { "door_wedge": "away" },
+        "text": "Die Federstange passt genau unter der Tür durch. Ich stochere, drücke, stochere …\nDer Keil kippt, rutscht und schlittert in den Flur." },
+      { "label": "Mit dem Holzspan wegschieben", "has": "wood_splinter", "if": { "door_wedge": "stuck" },
+        "set": { "door_wedge": "away" },
+        "text": "Der Holzspan rutscht flach unter der Tür durch. Ich hebele, drücke, splittere …\nDer Keil kippt, rutscht und schlittert in den Flur." },
+      { "label": "Mit der Klobürste wegschieben", "has": "toilet_brush", "if": { "door_wedge": "stuck" },
+        "text": "Der Stiel ist zu dick für den Spalt.\nUnd die Bürste will ich nicht unter einer Tür durchschieben, hinter der vielleicht jemand steht." },
+      { "label": "Mit dem Pümpel wegschieben", "has": "plunger", "if": { "door_wedge": "stuck" },
+        "text": "Viel zu dick. Der Spalt ist kaum höher als ein Bleistift." },
+      { "label": "Mit dem Halter wegschieben", "has": "paper_holder", "if": { "door_wedge": "stuck" },
+        "text": "Das Vierkantrohr passt nicht unter die Tür. Knapp nicht. Natürlich." },
+      { "label": "Mit der Scherbe wegschieben", "has": "mirror_shard", "if": { "door_wedge": "stuck" },
+        "text": "Die Scherbe passt drunter. Aber schieben kann ich damit nur, wenn ich mich schneide.\nZu dünn, zu kurz, zu scharf." }
+    ],
+
     "toilet": [
       { "label": "Ansehen", "do": "look" },
-      { "label": "Spülen", "do": "say", "text": "Lieber nicht. Das Klo ist verstopft." },
-      { "label": "Draufklettern", "do": "goto", "target": "VP_ToiletLid", "not_at": ["VP_ToiletLid"] }
+      { "label": "In die Schüssel schauen", "if": { "toilet_lid": "open", "door_knob": "in_toilet" },
+        "text": "Das Wasser steht hoch, fast bis zum Rand.\nGanz unten glänzt etwas Metallisches." },
+      { "label": "In die Schüssel schauen", "if": { "toilet_lid": "open", "door_knob": "!in_toilet" },
+        "text": "Das Wasser steht immer noch hoch. Aber da unten glänzt nichts mehr." },
+      { "label": "Mit dem Pümpel pümpeln", "has": "plunger", "if": { "toilet_lid": "open", "door_knob": "in_toilet" },
+        "set": { "door_knob": "taken", "plunger": "broken" }, "give": ["door_knob", "wood_splinter"], "take": ["plunger"],
+        "visual": { "plunge": ["ToiletPlunger"], "carry": ["Toilet_DoorKnob"], "watch": [0.65, 0.8, 0.3] },
+        "text": "Ich setze den Pümpel an und drücke. Einmal, zweimal – es gurgelt, es schmatzt …\nMit einem Plopp kommt er hoch – und der Stiel bricht ab. Am Gummi klebt: ein Drehknauf. Tropfnass.\nVom Stiel bleibt ein langer, dünner Holzspan." },
+      { "label": "Mit dem Pümpel pümpeln", "has": "plunger", "if": { "toilet_lid": "open", "door_knob": "!in_toilet" },
+        "visual": { "plunge": ["ToiletPlunger"], "watch": [0.65, 0.8, 0.3] },
+        "text": "Es gurgelt. Das Wasser sinkt ein Stück und steigt wieder.\nRichtig frei kriege ich das so nicht." },
+      { "label": "Hinter das Klo greifen", "if": { "toilet_brush": "behind_toilet" }, "set": { "toilet_brush": "taken" },
+        "give": ["toilet_brush"],
+        "text": "Ich taste hinter der Schüssel herum. Staub, irgendwas Klebriges, noch mehr Staub …\nund die Klobürste. Borsten zuerst. Natürlich." },
+      { "label": "Deckel öffnen", "if": { "toilet_lid": "closed" }, "set": { "toilet_lid": "open" }, "not_at": ["VP_ToiletLid"] },
+      { "label": "Deckel schließen", "if": { "toilet_lid": "open" }, "set": { "toilet_lid": "closed" } },
+      { "label": "Spülen", "if": { "toilet_lid": "open" },
+        "text": "Es rauscht. Das Wasser steigt … bis knapp unter den Rand.\nDann sinkt es ganz langsam wieder. Das Klo ist richtig verstopft." },
+      { "label": "Spülen", "if": { "toilet_lid": "closed" },
+        "text": "Es rauscht und gurgelt.\nUnter dem Deckel klingt es bedrohlich voll." },
+      { "label": "Draufklettern", "do": "goto", "target": "VP_ToiletLid", "if": { "toilet_lid": "closed" }, "not_at": ["VP_ToiletLid"] }
     ],
     "toilet_lid": [
       { "label": "Ansehen", "do": "look" },
-      { "label": "Draufklettern", "do": "goto", "target": "VP_ToiletLid", "not_at": ["VP_ToiletLid"] },
-      { "label": "Deckel öffnen", "do": "say", "text": "Dann kann ich nicht mehr draufsteigen.\nErst mal zu lassen.", "not_at": ["VP_ToiletLid"] }
+      { "label": "Deckel öffnen", "if": { "toilet_lid": "closed" }, "set": { "toilet_lid": "open" }, "not_at": ["VP_ToiletLid"] },
+      { "label": "Deckel schließen", "if": { "toilet_lid": "open" }, "set": { "toilet_lid": "closed" } },
+      { "label": "Draufklettern", "do": "goto", "target": "VP_ToiletLid", "if": { "toilet_lid": "closed" }, "not_at": ["VP_ToiletLid"] }
+    ],
+    "toilet_seat": [
+      { "label": "Ansehen", "do": "look" },
+      { "label": "Deckel schließen", "if": { "toilet_lid": "open" }, "set": { "toilet_lid": "closed" } }
     ],
     "flush_plate": [
       { "label": "Ansehen", "do": "look" },
-      { "label": "Spülen", "do": "say", "text": "Lieber nicht. Das Klo ist verstopft." }
+      { "label": "Spülen", "if": { "toilet_lid": "open" },
+        "text": "Es rauscht. Das Wasser steigt … bis knapp unter den Rand.\nDann sinkt es ganz langsam wieder. Das Klo ist richtig verstopft." },
+      { "label": "Spülen", "if": { "toilet_lid": "closed" },
+        "text": "Es rauscht und gurgelt.\nUnter dem Deckel klingt es bedrohlich voll." }
     ],
+
     "faucet": [
       { "label": "Ansehen", "do": "look" },
-      { "label": "Aufdrehen", "do": "say", "text": "Kaltes Wasser. Ich dreh lieber wieder zu." }
+      { "label": "Wasser aufdrehen", "if": { "faucet": "off" }, "set": { "faucet": "on" } },
+      { "label": "Wasser zudrehen", "if": { "faucet": "on" }, "set": { "faucet": "off" } },
+      { "label": "Hände waschen", "if": { "faucet": "on" }, "text": "Eiskalt. Aber das tut gerade gut." }
+    ],
+    "soap": [
+      { "label": "Ansehen", "do": "look" },
+      { "label": "Nehmen", "if": { "soap": "on_sink" }, "set": { "soap": "taken" }, "give": ["soap"] }
     ],
     "mirror": [
-      { "label": "Ansehen", "do": "look" },
-      { "label": "Gerade rücken", "do": "say", "text": "Lieber nicht. Wer weiß, was dann passiert." }
+      { "label": "Ansehen", "do": "look", "if": { "mirror": "!broken" }, "set": { "mirror_seen": "yes" } },
+      { "label": "Ansehen", "if": { "mirror": "broken", "mirror_seen": "yes" },
+        "text": "Nur noch Scherben. Da kann ich mich nicht mal mehr nicht sehen." },
+      { "label": "Ansehen", "if": { "mirror": "broken", "mirror_seen": "no" }, "set": { "mirror_seen": "yes" },
+        "text": "Ich beuge mich über die Scherben. Darin: die Decke, die Lampe. Kein Gesicht.\nHuch! Sehe ich für die Kollegen so aus? Die sehen mich einfach nicht." },
+      { "label": "Gerade rücken", "if": { "mirror": "crooked" }, "set": { "mirror": "crooked_other" },
+        "text": "Ein kleiner Schubs … zu viel.\nJetzt hängt er zur anderen Seite schief." },
+      { "label": "Gerade rücken", "if": { "mirror": "crooked_other" },
+        "set": { "mirror": "broken", "mirror_shard": "lying", "sink_damage": "cracked", "floor_cracks": "cracked" },
+        "text": "Nur noch ein Millimeter …\nDer Haken gibt nach. Der Spiegel knallt aufs Becken und zerspringt auf dem Boden." }
     ],
+    "mirror_shard": [
+      { "label": "Ansehen", "do": "look" },
+      { "label": "Aufheben", "if": { "mirror_shard": "lying" }, "set": { "mirror_shard": "taken" }, "give": ["mirror_shard"],
+        "text": "Vorsichtig. Die ist scharf." }
+    ],
+
     "plunger": [
       { "label": "Ansehen", "do": "look" },
-      { "label": "Ziehen", "do": "say", "text": "Ich zieh mit aller Kraft.\nDer Pümpel bewegt sich keinen Millimeter." }
+      { "label": "Ziehen", "if": { "plunger": "stuck" }, "set": { "plunger": "loosening" },
+        "text": "Ich ziehe mit aller Kraft. Es schmatzt – aber er hält." },
+      { "label": "Ziehen", "if": { "plunger": "loosening", "mirror": "!broken" },
+        "set": { "plunger": "taken", "coin": "free", "mirror": "broken", "mirror_shard": "lying", "sink_damage": "cracked", "floor_cracks": "cracked" },
+        "give": ["plunger"],
+        "text": "Mit einem lauten Plopp reißt der Pümpel los – der Stiel schlägt gegen den Spiegel.\nEr knallt aufs Becken und zerspringt auf dem Boden.\nUnd da, wo der Pümpel war, liegt eine Münze." },
+      { "label": "Ziehen", "if": { "plunger": "loosening", "mirror": "broken" },
+        "set": { "plunger": "taken", "coin": "free" }, "give": ["plunger"],
+        "text": "Mit einem lauten Plopp reißt der Pümpel los. Ich falle fast hin.\nDarunter liegt eine Münze!" }
     ],
+    "door_knob": [
+      { "label": "Ansehen", "do": "look" },
+      { "label": "Mit der Hand rausholen", "if": { "door_knob": "in_toilet" },
+        "text": "Ich halte die Hand über das Wasser.\nNein. So verzweifelt bin ich noch nicht." },
+      { "label": "Mit dem Pümpel pümpeln", "has": "plunger", "if": { "toilet_lid": "open", "door_knob": "in_toilet" },
+        "set": { "door_knob": "taken", "plunger": "broken" }, "give": ["door_knob", "wood_splinter"], "take": ["plunger"],
+        "visual": { "plunge": ["ToiletPlunger"], "carry": ["Toilet_DoorKnob"], "watch": [0.65, 0.8, 0.3] },
+        "text": "Ich setze den Pümpel an und drücke. Einmal, zweimal – es gurgelt, es schmatzt …\nMit einem Plopp kommt er hoch – und der Stiel bricht ab. Am Gummi klebt: ein Drehknauf. Tropfnass.\nVom Stiel bleibt ein langer, dünner Holzspan." }
+    ],
+    "square_spindle": [
+      { "label": "Ansehen", "do": "look" },
+      { "label": "Halter aufstecken", "has": "paper_holder", "lacks": "soap", "if": { "door": "locked" },
+        "text": "Das Vierkantrohr vom Halter passt fast auf den Vierkant. Fast.\nEinen Hauch zu eng. Mit Gewalt klemmt es nur." },
+      { "label": "Halter einseifen und aufstecken", "has": "paper_holder", "if": { "door": "locked", "soap": "taken" },
+        "set": { "door": "unlocked" },
+        "text": "Ich reibe das Rohr innen mit Seife ein. Es quietscht, rutscht – und sitzt.\nIch drehe den Halter wie einen Drehknauf. Klack! Der Riegel ist offen.\nDie Tür ruckt ein paar Millimeter … und steht. Draußen klemmt etwas davor." },
+      { "label": "Drehknauf aufstecken und drehen", "has": "door_knob", "if": { "door": "locked" },
+        "set": { "door": "unlocked", "door_knob": "mounted", "square_spindle": "knob_on" }, "take": ["door_knob"],
+        "text": "Der Drehknauf rutscht auf den Vierkant. Ich drehe – klack! Der Riegel ist offen.\nDie Tür ruckt ein paar Millimeter … und steht. Draußen klemmt etwas davor." },
+      { "label": "Tür öffnen", "do": "ending", "if": { "door": "unlocked", "door_wedge": "away" }, "set": { "door": "open" },
+        "text": "Ich drücke den Griff runter. Die Tür schwingt auf." },
+      { "label": "Drehknauf drehen", "if": { "door": "unlocked", "door_wedge": "stuck" },
+        "text": "Das Schloss ist offen. Aber die Tür bewegt sich nicht.\nVon außen blockiert etwas." }
+    ],
+    "coin": [
+      { "label": "Ansehen", "do": "look" },
+      { "label": "Aufheben", "if": { "coin": "free" }, "set": { "coin": "taken" }, "give": ["coin"] }
+    ],
+    "toilet_brush": [
+      { "label": "Ansehen", "do": "look" },
+      { "label": "Hervorziehen", "if": { "toilet_brush": "behind_toilet" }, "set": { "toilet_brush": "taken" },
+        "give": ["toilet_brush"],
+        "text": "Ich angle die Bürste hinter der Schüssel hervor. Borsten zuerst. Natürlich." },
+      { "label": "Nehmen", "if": { "toilet_brush": "in_holder" }, "set": { "toilet_brush": "taken" }, "give": ["toilet_brush"],
+        "text": "Igitt. Aber gut." }
+    ],
+
+    "sink": [
+      { "label": "Ansehen", "do": "look" },
+      { "label": "Abfluss mit Klopapier verstopfen", "has": "toilet_paper", "if": { "sink_drain": "open" },
+        "set": { "sink_drain": "clogged" }, "take": ["toilet_paper"],
+        "text": "Ich stopfe die halbe Rolle in den Abfluss. Sitzt bombenfest." },
+      { "label": "Abfluss mit Papierhandtüchern verstopfen", "has": "paper_towels", "if": { "sink_drain": "open" },
+        "set": { "sink_drain": "clogged" }, "take": ["paper_towels"],
+        "text": "Die nassen Papierhandtücher saugen sich im Abfluss fest." },
+      { "label": "Abfluss freimachen", "if": { "sink_drain": "clogged" }, "set": { "sink_drain": "open" },
+        "text": "Ich pule den Matsch wieder heraus. Ekelhaft." },
+      { "label": "Wasser aufdrehen", "if": { "faucet": "off" }, "set": { "faucet": "on" } },
+      { "label": "Wasser zudrehen", "if": { "faucet": "on" }, "set": { "faucet": "off" } }
+    ],
+    "toilet_paper": [
+      { "label": "Ansehen", "do": "look" },
+      { "label": "Klopapier abreißen", "if": { "toilet_paper": "stuck" },
+        "set": { "toilet_paper": "taken", "paper_holder": "ripped", "spring_rod": "on_floor", "paper_holder_fallen": "lying" }, "give": ["toilet_paper"],
+        "text": "Die Rolle klemmt. Ich ziehe kräftiger –\nder ganze Halter reißt aus der Wand. Die Federstange springt quer durch den Raum." }
+    ],
+    "paper_holder": [
+      { "label": "Ansehen", "do": "look" },
+      { "label": "Klopapier abreißen", "if": { "toilet_paper": "stuck" },
+        "set": { "toilet_paper": "taken", "paper_holder": "ripped", "spring_rod": "on_floor", "paper_holder_fallen": "lying" }, "give": ["toilet_paper"],
+        "text": "Die Rolle klemmt. Ich ziehe kräftiger –\nder ganze Halter reißt aus der Wand. Die Federstange springt quer durch den Raum." }
+    ],
+    "paper_holder_fallen": [
+      { "label": "Ansehen", "do": "look" },
+      { "label": "Aufheben", "if": { "paper_holder_fallen": "lying" }, "set": { "paper_holder_fallen": "taken" }, "give": ["paper_holder"] }
+    ],
+    "spring_rod": [
+      { "label": "Ansehen", "do": "look" },
+      { "label": "Aufheben", "if": { "spring_rod": "on_floor" }, "set": { "spring_rod": "taken" }, "give": ["spring_rod"] }
+    ],
+    "floor_water": [
+      { "label": "Ansehen", "do": "look" },
+      { "label": "Wasser zudrehen", "if": { "faucet": "on" }, "set": { "faucet": "off" } }
+    ],
+
     "trash_bin": [
       { "label": "Ansehen", "do": "look" },
-      { "label": "Pedal treten", "do": "say", "text": "Das Pedal klemmt. Der Deckel hebt sich nur einen Spalt." }
+      { "label": "Pedal treten", "if": { "trash_bin": "closed", "toilet_brush": "in_holder" },
+        "set": { "trash_bin": "open", "toilet_brush": "behind_toilet" },
+        "text": "Der Deckel schnellt hoch und knallt gegen den Bürstenhalter.\nDie Klobürste fliegt hinters Klo." },
+      { "label": "Pedal treten", "if": { "trash_bin": "closed", "toilet_brush": "!in_holder" },
+        "set": { "trash_bin": "open" },
+        "text": "Der Deckel schnellt hoch und bleibt klemmend offen stehen." },
+      { "label": "Durchsuchen", "if": { "trash_bin": "open", "trash_contents": "full" },
+        "set": { "trash_contents": "searched" },
+        "give": ["paper_towels", "coffee_cup", "paperclip", "hair_tie", "printout"],
+        "text": "Papierhandtücher, ein Kaffeebecher, eine Büroklammer, ein Haargummi …\nund ganz unten ein zerknüllter Ausdruck." },
+      { "label": "Deckel zuklappen", "if": { "trash_bin": "open" }, "set": { "trash_bin": "closed" } }
     ],
-    "trash_pedal": [
-      { "label": "Ansehen", "do": "look" },
-      { "label": "Treten", "do": "say", "text": "Das Pedal klemmt. Der Deckel hebt sich nur einen Spalt." }
-    ],
+
     "vent_grille": [
       { "label": "Ansehen", "do": "look" },
-      { "label": "Auf den Klodeckel steigen", "do": "goto", "target": "VP_ToiletLid", "not_at": ["VP_ToiletLid"] }
+      { "label": "Auf den Klodeckel steigen", "do": "goto", "target": "VP_ToiletLid", "if": { "toilet_lid": "closed" }, "not_at": ["VP_ToiletLid"] },
+      { "label": "Mit der Münze aufschrauben", "has": "coin", "only_at": ["VP_ToiletLid"], "if": { "vent_grille": "closed" },
+        "set": { "vent_grille": "open" },
+        "text": "Die Münze passt genau in die Schlitze. Eine Schraube nach der anderen …\nDas Gitter klappt runter, Staub rieselt mir ins Gesicht.\nDahinter: ein schwarzes Loch. Ganz hinten im Schacht liegt etwas Helles." },
+      { "label": "Mit der Scherbe aufschrauben", "has": "mirror_shard", "only_at": ["VP_ToiletLid"], "if": { "vent_grille": "closed" },
+        "set": { "vent_grille": "open" },
+        "text": "Die Spitze der Scherbe passt in die Schlitze. Ganz vorsichtig, Schraube für Schraube …\nDas Gitter klappt runter, Staub rieselt mir ins Gesicht.\nDahinter: ein schwarzes Loch. Ganz hinten im Schacht liegt etwas Helles." },
+      { "label": "Hineingreifen", "only_at": ["VP_ToiletLid"], "if": { "vent_grille": "open", "vent_note": "inside" },
+        "text": "Ich strecke den Arm in den Schacht, bis zur Schulter.\nNichts. Das Helle liegt noch eine Handbreit weiter hinten." },
+      { "label": "Mit der Klobürste angeln", "has": "toilet_brush", "only_at": ["VP_ToiletLid"],
+        "if": { "vent_grille": "open", "vent_note": "inside", "ceiling_lamp": "ok" }, "set": { "vent_note": "taken", "ceiling_lamp": "damaged" },
+        "give": ["note"],
+        "text": "Ich schiebe die Bürste in den Schacht und ziehe vorsichtig zurück. Staub, eine tote Fliege … ein zusammengefalteter Zettel.\nBeim Rausziehen schwingt der Stiel zurück – gegen die Deckenleuchte. Knack. Die Röhre brummt.\nDas Licht wird trüb und grünlich." },
+      { "label": "Mit der Klobürste angeln", "has": "toilet_brush", "only_at": ["VP_ToiletLid"],
+        "if": { "vent_grille": "open", "vent_note": "inside", "ceiling_lamp": "damaged" }, "set": { "vent_note": "taken" },
+        "give": ["note"],
+        "text": "Ich schiebe die Bürste in den Schacht, diesmal mit Abstand zur Lampe. Staub, eine tote Fliege …\nund ein zusammengefalteter Zettel." },
+      { "label": "Mit dem Pümpel angeln", "has": "plunger", "only_at": ["VP_ToiletLid"],
+        "if": { "vent_grille": "open", "vent_note": "inside" },
+        "text": "Der Gummi passt nicht durch die Öffnung. Bleibt stecken, schmatzt, kommt wieder raus." },
+      { "label": "Mit der Federstange angeln", "has": "spring_rod", "only_at": ["VP_ToiletLid"],
+        "if": { "vent_grille": "open", "vent_note": "inside" },
+        "text": "Die Federstange ist zu kurz. Ich tippe das Helle an – und schiebe es noch ein Stück weiter weg." },
+      { "label": "Lauschen", "only_at": ["VP_ToiletLid"], "if": { "vent_grille": "open" },
+        "text": "Aus dem Schacht kommen Stimmen. Die Kaffeeküche.\n„… und den Drehknauf vom Riegel haben wir ins Klo geworfen. Da greift doch keiner rein.“ Gelächter." }
     ]
   }
 }

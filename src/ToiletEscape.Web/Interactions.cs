@@ -10,25 +10,115 @@ public sealed record ViewRule(
     [property: JsonPropertyName("back")] string? Back = null,
     [property: JsonPropertyName("back_label")] string? BackLabel = null);
 
-/// <summary>One entry of an object's action menu.</summary>
+/// <summary>An inventory item.</summary>
+public sealed record ItemInfo(
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("icon")] string? Icon = null,
+    [property: JsonPropertyName("text")] string? Text = null);
+
+/// <summary>How an object state looks in the scene (node names as in Blender).</summary>
+public sealed record VisualSpec(
+    [property: JsonPropertyName("hide")] string[]? Hide = null,
+    [property: JsonPropertyName("show")] string[]? Show = null,
+    [property: JsonPropertyName("open")] string[]? Open = null,
+    [property: JsonPropertyName("close")] string[]? Close = null,
+    [property: JsonPropertyName("play")] string[]? Play = null,
+    [property: JsonPropertyName("watch")] double[]? Watch = null,
+    [property: JsonPropertyName("yank")] string[]? Yank = null,
+    [property: JsonPropertyName("tug")] string[]? Tug = null,
+    [property: JsonPropertyName("plunge")] string[]? Plunge = null,
+    [property: JsonPropertyName("carry")] string[]? Carry = null,
+    [property: JsonPropertyName("lamp")] double[]? Lamp = null,
+    [property: JsonPropertyName("stagger")] double? Stagger = null,
+    [property: JsonPropertyName("delay")] double? Delay = null);
+
+/// <summary>One line of the ending's damage report, shown when its state conditions hold.</summary>
+public sealed record EndingLine(
+    [property: JsonPropertyName("if")] Dictionary<string, string>? If = null,
+    [property: JsonPropertyName("text")] string Text = "");
+
+/// <summary>Win screen: title, text, a damage report built from the final states, footer.</summary>
+public sealed record Ending(
+    [property: JsonPropertyName("title")] string Title = "",
+    [property: JsonPropertyName("text")] string Text = "",
+    [property: JsonPropertyName("report_title")] string ReportTitle = "",
+    [property: JsonPropertyName("report")] EndingLine[]? Report = null,
+    [property: JsonPropertyName("footer")] string Footer = "",
+    [property: JsonPropertyName("restart")] string Restart = "Nochmal");
+
+/// <summary>One entry of an object's action menu: conditions, effects, response.</summary>
 public sealed record ObjectAction(
     [property: JsonPropertyName("label")] string Label,
-    [property: JsonPropertyName("do")] string Do,
+    [property: JsonPropertyName("do")] string Do = "say",
     [property: JsonPropertyName("target")] string? Target = null,
     [property: JsonPropertyName("text")] string? Text = null,
     [property: JsonPropertyName("only_at")] string[]? OnlyAt = null,
-    [property: JsonPropertyName("not_at")] string[]? NotAt = null)
+    [property: JsonPropertyName("not_at")] string[]? NotAt = null,
+    [property: JsonPropertyName("if")] Dictionary<string, string>? If = null,
+    [property: JsonPropertyName("has")] string? Has = null,
+    [property: JsonPropertyName("lacks")] string? Lacks = null,
+    [property: JsonPropertyName("set")] Dictionary<string, string>? Set = null,
+    [property: JsonPropertyName("give")] string[]? Give = null,
+    [property: JsonPropertyName("take")] string[]? Take = null,
+    [property: JsonPropertyName("visual")] VisualSpec? Visual = null)
 {
-    public bool OfferedAt(string viewpoint) =>
-        (OnlyAt is null || OnlyAt.Contains(viewpoint)) && (NotAt is null || !NotAt.Contains(viewpoint));
+    public bool OfferedAt(string viewpoint, GameState state) =>
+        (OnlyAt is null || OnlyAt.Contains(viewpoint)) &&
+        (NotAt is null || !NotAt.Contains(viewpoint)) &&
+        (If is null || If.All(c => state.Matches(c.Key, c.Value))) &&
+        (Has is null || state.Has(Has)) &&
+        (Lacks is null || !state.Has(Lacks));
 }
 
-/// <summary>Navigation and action menus, loaded from wwwroot/data/interactions.de.json.</summary>
+/// <summary>Object states and inventory of one play session.</summary>
+public sealed class GameState(IReadOnlyDictionary<string, string> initial)
+{
+    private readonly Dictionary<string, string> states = new(initial);
+    private readonly List<string> inventory = [];
+
+    public IReadOnlyList<string> Inventory => inventory;
+
+    public string? Get(string id) => states.GetValueOrDefault(id);
+
+    public bool Has(string item) => inventory.Contains(item);
+
+    /// <summary>"value" = state equals value, "!value" = state differs.</summary>
+    public bool Matches(string id, string condition) =>
+        condition.StartsWith('!') ? Get(id) != condition[1..] : Get(id) == condition;
+
+    /// <summary>Applies the action's effects; returns the objects whose state changed.</summary>
+    public List<string> Apply(ObjectAction action)
+    {
+        var changed = new List<string>();
+        foreach (var (id, value) in action.Set ?? [])
+        {
+            if (Get(id) == value) continue;
+            states[id] = value;
+            changed.Add(id);
+        }
+        foreach (var item in action.Give ?? []) if (!inventory.Contains(item)) inventory.Add(item);
+        foreach (var item in action.Take ?? []) inventory.Remove(item);
+        return changed;
+    }
+
+    public IEnumerable<KeyValuePair<string, string>> All => states;
+}
+
+/// <summary>Navigation, actions, items and state visuals, loaded from wwwroot/data/interactions.de.json.</summary>
 public sealed class InteractionBook
 {
     [JsonPropertyName("views")] public Dictionary<string, ViewRule> Views { get; init; } = [];
     [JsonPropertyName("inspect_views")] public Dictionary<string, string> InspectViews { get; init; } = [];
+    [JsonPropertyName("aliases")] public Dictionary<string, string> Aliases { get; init; } = [];
+    [JsonPropertyName("initial_state")] public Dictionary<string, string> InitialState { get; init; } = [];
+    [JsonPropertyName("items")] public Dictionary<string, ItemInfo> Items { get; init; } = [];
+    [JsonPropertyName("visuals")] public Dictionary<string, Dictionary<string, VisualSpec>> Visuals { get; init; } = [];
     [JsonPropertyName("default_actions")] public ObjectAction[] DefaultActions { get; init; } = [];
+    [JsonPropertyName("ending")] public Ending Ending { get; init; } = new();
+    [JsonPropertyName("game_over")] public Ending GameOver { get; init; } = new();
+    /// <summary>Side effects of handling an object at all (any action except looking), e.g. a cracked
+    /// sink breaking further. The first entry whose conditions hold is applied after the action.</summary>
+    [JsonPropertyName("touch")] public Dictionary<string, ObjectAction[]> Touch { get; init; } = [];
     [JsonPropertyName("actions")] public Dictionary<string, ObjectAction[]> Actions { get; init; } = [];
 
     public static InteractionBook Empty { get; } = new();
@@ -39,15 +129,23 @@ public sealed class InteractionBook
 
     public ViewRule ViewFor(string viewpoint) => Views.GetValueOrDefault(viewpoint) ?? new ViewRule();
 
-    /// <summary>Menu entries for the object, filtered by where the player is.</summary>
-    public IReadOnlyList<ObjectAction> ActionsFor(string interactable, string viewpoint) =>
-        Actions.GetValueOrDefault(interactable, DefaultActions).Where(a => a.OfferedAt(viewpoint)).ToList();
+    /// <summary>Parts that share another object's menu (bin lid/pedal -> bin).</summary>
+    public string Resolve(string interactable) => Aliases.GetValueOrDefault(interactable, interactable);
+
+    /// <summary>Menu entries for the object, filtered by place and game state.</summary>
+    public IReadOnlyList<ObjectAction> ActionsFor(string interactable, string viewpoint, GameState state) =>
+        Actions.GetValueOrDefault(Resolve(interactable), DefaultActions).Where(a => a.OfferedAt(viewpoint, state)).ToList();
 
     /// <summary>Viewpoint 'Ansehen' walks to, or null to stay where the player is.</summary>
     public string? InspectViewFor(string interactable, string viewpoint)
     {
         if (!ViewFor(viewpoint).LookMoves) return null;
-        var target = InspectViews.GetValueOrDefault(interactable);
+        var target = InspectViews.GetValueOrDefault(interactable) ?? InspectViews.GetValueOrDefault(Resolve(interactable));
         return target == viewpoint ? null : target;
     }
+
+    public VisualSpec? VisualFor(string id, string? state) =>
+        state is not null && Visuals.TryGetValue(id, out var byState) ? byState.GetValueOrDefault(state) : null;
+
+    public ItemInfo ItemFor(string id) => Items.GetValueOrDefault(id) ?? new ItemInfo(id);
 }

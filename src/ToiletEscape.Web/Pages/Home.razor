@@ -2,6 +2,7 @@
 @implements IAsyncDisposable
 @inject IJSRuntime JS
 @inject HttpClient Http
+@inject NavigationManager Nav
 
 <PageTitle>Besetzt – Raum-Viewer</PageTitle>
 
@@ -29,14 +30,14 @@
 
     @if (hover is not null)
     {
-        <div class="hud hud-hover">@RoomRules.LabelForObject(hover)</div>
+        <div class="hud hud-hover">@RoomRules.LabelForObject(hover, game.Get(interactions.Resolve(hover)))</div>
     }
 
     @if (debug && picked is not null)
     {
         <div class="hud hud-panel">
             <div class="panel-head">
-                <strong>@RoomRules.LabelForObject(picked.Interactable)</strong>
+                <strong>@RoomRules.LabelForObject(picked.Interactable, game.Get(interactions.Resolve(picked.Interactable)))</strong>
                 <button class="close" @onclick="() => picked = null">×</button>
             </div>
             <table>
@@ -46,6 +47,28 @@
                 }
             </table>
             <div class="panel-node">@picked.Node</div>
+        </div>
+    }
+
+    @if (danger > 0 && shownEnding is null)
+    {
+        <div class="underwater" style="opacity:@(danger.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture))"></div>
+    }
+
+    @if (shownEnding is { } e)
+    {
+        <div class="ending">
+            <div class="ending-card">
+                <h1>@e.Title</h1>
+                <p class="ending-text">@e.Text</p>
+                @if (EndingReport(e).ToList() is { Count: > 0 } lines)
+                {
+                    <h2>@e.ReportTitle</h2>
+                    <ul>@foreach (var l in lines) { <li>@l</li> }</ul>
+                }
+                <p class="ending-footer">@e.Footer</p>
+                <button class="ending-restart" @onclick="Restart">@e.Restart</button>
+            </div>
         </div>
     }
 
@@ -80,19 +103,39 @@
     @if (menu is not null)
     {
         <div class="hud hud-menu">
-            <div class="menu-title">@RoomRules.LabelForObject(menu.Interactable)</div>
+            <div class="menu-title">@RoomRules.LabelForObject(menu.Interactable, game.Get(interactions.Resolve(menu.Interactable)))</div>
             <div class="menu-actions">
-                @foreach (var action in interactions.ActionsFor(menu.Interactable, currentViewpoint))
+                @{ var menuActions = MenuActions(); }
+                @for (var i = 0; i < menuActions.Count; i++)
                 {
-                    <button class="menu-action" @onclick="() => RunAction(action)">@action.Label</button>
+                    var action = menuActions[i];
+                    <button class="menu-action @(menuKeyboard && menuFocus == i ? "focused" : "")" @onclick="() => RunAction(action)">
+                        @if (i < 9) { <span class="menu-key">@(i + 1)</span> }@action.Label
+                    </button>
                 }
-                <button class="menu-action cancel" @onclick="CloseMenu">Abbrechen</button>
+                <button class="menu-action cancel @(menuKeyboard && menuFocus == menuActions.Count ? "focused" : "")" @onclick="CloseMenu">
+                    <span class="menu-key">Esc</span>Abbrechen
+                </button>
             </div>
         </div>
     }
     else if (ready && View.Back is { } backTarget)
     {
         <button class="hud hud-back" @onclick="() => Back(backTarget)">▼ @(View.BackLabel ?? "Zurück")</button>
+    }
+
+    @if (ready && menu is null && game.Inventory.Count > 0)
+    {
+        <div class="hud hud-inventory">
+            @foreach (var id in game.Inventory)
+            {
+                var item = interactions.ItemFor(id);
+                <button class="slot @(id == selectedItem ? "active" : null)" @key="id" title="@item.Name" @onclick="() => ShowItem(id)">
+                    <span class="slot-icon">@(item.Icon ?? item.Name[..1])</span>
+                    <span class="slot-name">@item.Name</span>
+                </button>
+            }
+        </div>
     }
 
     @if (debug)
@@ -124,12 +167,20 @@
     private bool debug;
     private bool freeLook;
     private PickInfo? menu;   // object whose action menu is open
+    private int menuFocus;     // keyboard focus in the menu (index; Count = Abbrechen)
+    private bool menuKeyboard; // show the focus only once the keyboard is used
     private DateTime menuOpenedAt;
     // On touch the browser fires a click after the tap that opened the menu - it would hit the
     // menu button that just appeared under the finger.
     private bool MenuArmed => DateTime.UtcNow - menuOpenedAt > TimeSpan.FromMilliseconds(400);
 
     private InteractionBook interactions = InteractionBook.Empty;
+    private GameState game = new(new Dictionary<string, string>());
+    private string? selectedItem;
+
+    private readonly WaterSim water = new();
+    private double sentSink = -1, sentFloor = -1;
+    private readonly CancellationTokenSource lifetime = new();
     private ViewRule View => interactions.ViewFor(currentViewpoint);
 
     private CommentBook comments = CommentBook.Empty;
@@ -159,7 +210,10 @@
             interactions = InteractionBook.Parse(await Http.GetStringAsync(InteractionsUrl));
             module = await JS.InvokeAsync<IJSObjectReference>("import", SceneModuleUrl);
             viewpoints = await module.InvokeAsync<List<ViewpointInfo>>("init", canvas, selfRef, RoomUrl);
+            game = new GameState(interactions.InitialState);
+            foreach (var (id, state) in game.All) await ApplyVisual(id, state, animate: false);
             ready = true;
+            _ = WaterLoop(lifetime.Token);
         }
         catch (Exception ex)
         {
@@ -191,8 +245,25 @@
     [JSInvokable]
     public async Task OnNavKey(string nav)
     {
+        if (shownEnding is not null)
+        {
+            if (nav is "enter" or "center") Restart();
+            return;
+        }
+        if (menu is not null && await OnMenuKey(nav))
+        {
+            await InvokeAsync(StateHasChanged);
+            return;
+        }
         switch (nav)
         {
+            case "next" or "prev" when menu is null:
+                if (module is not null) await module.InvokeVoidAsync("cycleTarget", nav == "next" ? 1 : -1);
+                break;
+            case "enter" when menu is null:
+                menuKeyboard = true;
+                if (module is not null) await module.InvokeVoidAsync("pickHovered");
+                break;
             case "left" or "right" when menu is null && View.Turn:
                 await Turn(nav == "left" ? -1 : 1);
                 break;
@@ -229,10 +300,47 @@
 
     // --- action menu -------------------------------------------------------
 
+    private List<ObjectAction> MenuActions() =>
+        menu is null ? [] : interactions.ActionsFor(menu.Interactable, currentViewpoint, game).ToList();
+
+    /// <summary>Menu by keyboard: 1-9 pick directly, arrows / A D (W S) move the focus, Enter or Space run it.</summary>
+    private async Task<bool> OnMenuKey(string nav)
+    {
+        var actions = MenuActions();
+        var count = actions.Count + 1;   // + Abbrechen
+        switch (nav)
+        {
+            case "left" or "up":
+                menuFocus = menuKeyboard ? (menuFocus - 1 + count) % count : 0;
+                menuKeyboard = true;
+                return true;
+            case "right" or "down":
+                menuFocus = menuKeyboard ? (menuFocus + 1) % count : 0;
+                menuKeyboard = true;
+                return true;
+            case "enter" or "center":
+                await RunMenuEntry(actions, menuKeyboard ? menuFocus : 0);
+                return true;
+            case [>= '1' and <= '9'] when nav[0] - '1' < actions.Count:
+                await RunMenuEntry(actions, nav[0] - '1');
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private async Task RunMenuEntry(List<ObjectAction> actions, int index)
+    {
+        menuOpenedAt = DateTime.MinValue;   // the touch ghost-click guard is not needed for keys
+        if (index < actions.Count) await RunAction(actions[index]);
+        else await CloseMenu();
+    }
+
     private async Task CloseMenu()
     {
         if (!MenuArmed) return;
         menu = null;
+        menuKeyboard = false;
         if (module is not null) await module.InvokeVoidAsync("clearSelection");
     }
 
@@ -241,20 +349,135 @@
         if (!MenuArmed) return;
         var target = menu;
         await CloseMenu();
-        if (target is null) return;
+        if (target is null || !action.OfferedAt(currentViewpoint, game)) return;
+
+        foreach (var id in game.Apply(action)) await ApplyVisual(id, game.Get(id), animate: true);
+        if (action.Visual is not null && module is not null) await module.InvokeVoidAsync("applyVisual", action.Visual, true);
+        var touched = action.Do == "look" ? null : await ApplyTouch(target.Interactable);
+        if (action.Give is { Length: > 0 } given) selectedItem = given[^1];
+
         switch (action.Do)
         {
             case "look":
                 if (interactions.InspectViewFor(target.Interactable, currentViewpoint) is { } view) await GoTo(view);
-                ShowDialog(comments.OnClick(target.Interactable));
+                var id = interactions.Resolve(target.Interactable);
+                ShowDialog(comments.OnClick(id, game.Get(id)));
+                break;
+            case "ending":
+                ShowDialog(action.Text);
+                _ = ShowEndingLater();
                 break;
             case "goto" when action.Target is not null:
                 await GoTo(action.Target);
+                ShowDialog(JoinText(action.Text, touched));
                 break;
-            case "say":
-                ShowDialog(action.Text);
+            default:
+                ShowDialog(JoinText(action.Text, touched));
                 break;
         }
+    }
+
+    /// <summary>Touch side effect of the object (see InteractionBook.Touch); returns its text.</summary>
+    private async Task<string?> ApplyTouch(string interactable)
+    {
+        var id = interactions.Resolve(interactable);
+        if (!interactions.Touch.TryGetValue(id, out var effects)) return null;
+        var effect = effects.FirstOrDefault(e => e.OfferedAt(currentViewpoint, game));
+        if (effect is null) return null;
+        foreach (var changed in game.Apply(effect)) await ApplyVisual(changed, game.Get(changed), animate: true);
+        if (effect.Visual is not null && module is not null) await module.InvokeVoidAsync("applyVisual", effect.Visual, true);
+        return effect.Text;
+    }
+
+    private static string? JoinText(string? a, string? b) =>
+        string.IsNullOrWhiteSpace(a) ? b : string.IsNullOrWhiteSpace(b) ? a : a + "\n" + b;
+
+    private async Task ApplyVisual(string id, string? state, bool animate)
+    {
+        if (module is null || interactions.VisualFor(id, state) is not { } visual) return;
+        await module.InvokeVoidAsync("applyVisual", visual, animate);
+    }
+
+    // --- water ---------------------------------------------------------------
+
+    private async Task WaterLoop(CancellationToken token)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+        var last = DateTime.UtcNow;
+        try
+        {
+            while (await timer.WaitForNextTickAsync(token))
+            {
+                var now = DateTime.UtcNow;
+                water.Step((now - last).TotalSeconds, game.Get("faucet") == "on", game.Get("sink_drain") == "clogged",
+                           game.Get("sink_damage") == "broken");
+                last = now;
+                await SyncWater();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+    }
+
+    private async Task SyncWater()
+    {
+        if (module is null) return;
+        if (Math.Abs(water.Sink - sentSink) > 0.004 || (water.Sink == 0 && sentSink != 0))
+        {
+            sentSink = water.Sink;
+            await module.InvokeVoidAsync("setLevel", "Sink_Water", water.Sink);
+        }
+        // Floor_Water: 0..1 = puddle spreading, above 1 = metres of water in the room
+        var floor = water.Floor + water.Room;
+        if (Math.Abs(floor - sentFloor) > 0.004)
+        {
+            sentFloor = floor;
+            await module.InvokeVoidAsync("setLevel", "Floor_Water", floor);
+        }
+
+        if (water.Room > 0 && shownEnding is null)
+        {
+            var eye = await module.InvokeAsync<double>("eyeHeight");
+            // warning: the last 30 cm below the eyes
+            danger = Math.Clamp((water.Room - (eye - 0.3)) / 0.3, 0, 1);
+            if (water.Room >= eye - 0.02)
+            {
+                danger = 1;
+                ShowEnding(interactions.GameOver);
+                return;
+            }
+            string? flood = null;
+            if (water.Room >= eye - 0.3) flood = comments.OnEvent("flood_chin");
+            else if (water.Room >= 0.9) flood = comments.OnEvent("flood_waist");
+            else if (water.Room >= 0.45) flood = comments.OnEvent("flood_knees");
+            else if (water.Room >= 0.08) flood = comments.OnEvent("flood_ankles");
+            if (flood is not null)
+            {
+                ShowDialog(flood);
+                await InvokeAsync(StateHasChanged);
+            }
+            else if (danger > 0) await InvokeAsync(StateHasChanged);
+        }
+
+        var text = water.Overflowing ? comments.OnEvent("sink_overflow") : null;
+        if (water.Sink >= 0.85) text ??= comments.OnEvent("sink_almost_full");
+        if (water.Floor >= 0.45) text ??= comments.OnEvent("floor_spreading");
+        if (text is not null)
+        {
+            ShowDialog(text);
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void ShowItem(string id)
+    {
+        selectedItem = id;
+        var item = interactions.ItemFor(id);
+        ShowDialog(item.Text is null ? item.Name : $"{item.Name}\n{item.Text}");
     }
 
     private async Task ToggleLight(ChangeEventArgs e)
@@ -285,9 +508,33 @@
 
     // --- dialog ------------------------------------------------------------
 
+    private Ending? shownEnding;
+    private double danger;   // 0..1: water close to the eyes
+
+    private async Task ShowEndingLater()
+    {
+        await Task.Delay(2600);
+        ShowEnding(interactions.Ending);
+    }
+
+    private void ShowEnding(Ending e)
+    {
+        if (shownEnding is not null) return;
+        shownEnding = e;
+        dialog = null;
+        menu = null;
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private IEnumerable<string> EndingReport(Ending e) =>
+        (e.Report ?? []).Where(l => l.If is null || l.If.All(c => game.Matches(c.Key, c.Value)))
+                                          .Select(l => l.Text);
+
+    private void Restart() => Nav.NavigateTo(Nav.Uri, forceLoad: true);
+
     private void ShowDialog(string? text)
     {
-        if (string.IsNullOrWhiteSpace(text)) return;
+        if (string.IsNullOrWhiteSpace(text) || shownEnding is not null) return;
         dialogTimer?.Cancel();
         dialogTimer = new CancellationTokenSource();
         dialog = text;
@@ -316,6 +563,7 @@
     {
         picked = pick;
         menu = pick;
+        menuFocus = 0;
         menuOpenedAt = DateTime.UtcNow;
         CloseDialog();
         return InvokeAsync(StateHasChanged);
@@ -349,6 +597,7 @@
             {
             }
         }
+        lifetime.Cancel();
         selfRef?.Dispose();
         dialogTimer?.Cancel();
     }
