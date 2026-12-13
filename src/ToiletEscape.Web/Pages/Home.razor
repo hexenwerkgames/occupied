@@ -1,0 +1,355 @@
+﻿@page "/"
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject HttpClient Http
+
+<PageTitle>Besetzt – Raum-Viewer</PageTitle>
+
+<div class="viewer">
+    <canvas @ref="canvas" class="scene-canvas"></canvas>
+
+    @if (error is not null)
+    {
+        <div class="overlay-center error">Szene konnte nicht geladen werden:<br />@error</div>
+    }
+    else if (!ready)
+    {
+        <div class="overlay-center">Lade Szene …</div>
+    }
+
+    @if (debug)
+    {
+        @* Debug panel (F9): test switches; not part of the game UI *@
+        <div class="hud hud-top-right">
+            <label><input type="checkbox" checked="@lightOn" @onchange="ToggleLight" /> Licht</label>
+            <label><input type="checkbox" checked="@motionSensor" @onchange="ToggleMotionSensor" /> Bewegungsmelder (40 s)</label>
+            <label><input type="checkbox" checked="@freeLook" @onchange="ToggleFreeLook" /> Ziehen zum Umsehen</label>
+        </div>
+    }
+
+    @if (hover is not null)
+    {
+        <div class="hud hud-hover">@RoomRules.LabelForObject(hover)</div>
+    }
+
+    @if (debug && picked is not null)
+    {
+        <div class="hud hud-panel">
+            <div class="panel-head">
+                <strong>@RoomRules.LabelForObject(picked.Interactable)</strong>
+                <button class="close" @onclick="() => picked = null">×</button>
+            </div>
+            <table>
+                @foreach (var (key, value) in picked.Props.Where(p => p.Key != "interactable"))
+                {
+                    <tr><td>@key</td><td>@value</td></tr>
+                }
+            </table>
+            <div class="panel-node">@picked.Node</div>
+        </div>
+    }
+
+    @if (dialog is not null)
+    {
+        <div class="hud hud-dialog" @key="dialogId" @onclick="CloseDialog">@dialog</div>
+    }
+
+    @if (ready && menu is null)
+    {
+        @* Look pad: turn left/right, tilt up/down, centre = straighten view. Icons: inline SVG
+           (same look on every platform, no emoji font). *@
+        <div class="hud hud-pad">
+            <button class="pad pad-up" title="Nach oben schauen (W / ↑)" @onclick="() => Look(-1)">
+                <svg viewBox="0 0 24 24"><path d="m18 15-6-6-6 6" /></svg>
+            </button>
+            <button class="pad pad-left" title="Nach links drehen (A / ←)" disabled="@(!View.Turn)" @onclick="() => Turn(-1)">
+                <svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>
+            </button>
+            <button class="pad pad-center" title="Geradeaus schauen (Leertaste)" @onclick="Recenter">
+                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /></svg>
+            </button>
+            <button class="pad pad-right" title="Nach rechts drehen (D / →)" disabled="@(!View.Turn)" @onclick="() => Turn(1)">
+                <svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5" /><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" /></svg>
+            </button>
+            <button class="pad pad-down" title="Nach unten schauen (S / ↓)" @onclick="() => Look(1)">
+                <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
+            </button>
+        </div>
+    }
+
+    @if (menu is not null)
+    {
+        <div class="hud hud-menu">
+            <div class="menu-title">@RoomRules.LabelForObject(menu.Interactable)</div>
+            <div class="menu-actions">
+                @foreach (var action in interactions.ActionsFor(menu.Interactable, currentViewpoint))
+                {
+                    <button class="menu-action" @onclick="() => RunAction(action)">@action.Label</button>
+                }
+                <button class="menu-action cancel" @onclick="CloseMenu">Abbrechen</button>
+            </div>
+        </div>
+    }
+    else if (ready && View.Back is { } backTarget)
+    {
+        <button class="hud hud-back" @onclick="() => Back(backTarget)">▼ @(View.BackLabel ?? "Zurück")</button>
+    }
+
+    @if (debug)
+    {
+        <div class="hud hud-debug">
+            @foreach (var vp in viewpoints)
+            {
+                <button class="vp @(vp.Name == currentViewpoint ? "active" : null)" @onclick="() => GoTo(vp.Name)">
+                    @RoomRules.LabelForViewpoint(vp.Name)
+                </button>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private ElementReference canvas;
+    private IJSObjectReference? module;
+    private DotNetObjectReference<Home>? selfRef;
+
+    private bool ready;
+    private string? error;
+    private List<ViewpointInfo> viewpoints = [];
+    private string currentViewpoint = "";
+    private string? hover;
+    private PickInfo? picked;
+    private bool lightOn = true;
+    private bool motionSensor = true;
+    private bool debug;
+    private bool freeLook;
+    private PickInfo? menu;   // object whose action menu is open
+    private DateTime menuOpenedAt;
+    // On touch the browser fires a click after the tap that opened the menu - it would hit the
+    // menu button that just appeared under the finger.
+    private bool MenuArmed => DateTime.UtcNow - menuOpenedAt > TimeSpan.FromMilliseconds(400);
+
+    private InteractionBook interactions = InteractionBook.Empty;
+    private ViewRule View => interactions.ViewFor(currentViewpoint);
+
+    private CommentBook comments = CommentBook.Empty;
+    private string? dialog;
+    private int dialogId;
+    private CancellationTokenSource? dialogTimer;
+
+#if DEBUG
+    // Bypass the fingerprinted import map entry and the browser cache, so a fresh
+    // `npm run build/watch` or Blender export is picked up on every reload.
+    private static string CacheBust => $"?v={DateTime.UtcNow.Ticks}";
+#else
+    private static string CacheBust => "";
+#endif
+    private static string SceneModuleUrl => "./js/scene.js" + CacheBust;
+    private static string RoomUrl => "assets/toilet_room.glb" + CacheBust;
+    private static string CommentsUrl => "data/comments.de.json" + CacheBust;
+    private static string InteractionsUrl => "data/interactions.de.json" + CacheBust;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            selfRef = DotNetObjectReference.Create(this);
+            comments = CommentBook.Parse(await Http.GetStringAsync(CommentsUrl));
+            interactions = InteractionBook.Parse(await Http.GetStringAsync(InteractionsUrl));
+            module = await JS.InvokeAsync<IJSObjectReference>("import", SceneModuleUrl);
+            viewpoints = await module.InvokeAsync<List<ViewpointInfo>>("init", canvas, selfRef, RoomUrl);
+            ready = true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        StateHasChanged();
+    }
+
+    private async Task GoTo(string name)
+    {
+        if (module is not null) await module.InvokeVoidAsync("goTo", name);
+    }
+
+    private async Task Turn(int dir)
+    {
+        if (module is not null) await module.InvokeVoidAsync("turn", dir);
+    }
+
+    private async Task Look(int dir)
+    {
+        if (module is not null) await module.InvokeVoidAsync("look", dir);
+    }
+
+    private async Task Recenter()
+    {
+        if (module is not null) await module.InvokeVoidAsync("recenter");
+    }
+
+    [JSInvokable]
+    public async Task OnNavKey(string nav)
+    {
+        switch (nav)
+        {
+            case "left" or "right" when menu is null && View.Turn:
+                await Turn(nav == "left" ? -1 : 1);
+                break;
+            case "up" or "down" when menu is null:
+                await Look(nav == "up" ? -1 : 1);
+                break;
+            case "center" when menu is null:
+                await Recenter();
+                break;
+            case "back" when menu is not null:
+                menuOpenedAt = DateTime.MinValue;
+                await CloseMenu();
+                break;
+            case "back" when View.Back is { } target:
+                await Back(target);
+                break;
+            case "debug":
+                debug = !debug;
+                break;
+        }
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task Back(string target)
+    {
+        if (module is not null) await module.InvokeVoidAsync("back", target);
+    }
+
+    private async Task ToggleFreeLook(ChangeEventArgs e)
+    {
+        freeLook = e.Value is true;
+        if (module is not null) await module.InvokeVoidAsync("setFreeLook", freeLook);
+    }
+
+    // --- action menu -------------------------------------------------------
+
+    private async Task CloseMenu()
+    {
+        if (!MenuArmed) return;
+        menu = null;
+        if (module is not null) await module.InvokeVoidAsync("clearSelection");
+    }
+
+    private async Task RunAction(ObjectAction action)
+    {
+        if (!MenuArmed) return;
+        var target = menu;
+        await CloseMenu();
+        if (target is null) return;
+        switch (action.Do)
+        {
+            case "look":
+                if (interactions.InspectViewFor(target.Interactable, currentViewpoint) is { } view) await GoTo(view);
+                ShowDialog(comments.OnClick(target.Interactable));
+                break;
+            case "goto" when action.Target is not null:
+                await GoTo(action.Target);
+                break;
+            case "say":
+                ShowDialog(action.Text);
+                break;
+        }
+    }
+
+    private async Task ToggleLight(ChangeEventArgs e)
+    {
+        lightOn = e.Value is true;
+        if (module is not null) await module.InvokeVoidAsync("setLight", lightOn);
+    }
+
+    private async Task ToggleMotionSensor(ChangeEventArgs e)
+    {
+        motionSensor = e.Value is true;
+        if (module is not null) await module.InvokeVoidAsync("setMotionSensor", motionSensor);
+    }
+
+    [JSInvokable]
+    public Task OnViewpointChanged(string name)
+    {
+        currentViewpoint = name;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnHover(string? interactable)
+    {
+        hover = interactable;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    // --- dialog ------------------------------------------------------------
+
+    private void ShowDialog(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        dialogTimer?.Cancel();
+        dialogTimer = new CancellationTokenSource();
+        dialog = text;
+        dialogId++;
+        _ = HideDialogLater(text, dialogTimer.Token);
+    }
+
+    private async Task HideDialogLater(string text, CancellationToken token)
+    {
+        // Long enough to read comfortably; a click on the panel closes it earlier.
+        var ms = 2500 + 60 * text.Length;
+        try { await Task.Delay(ms, token); }
+        catch (TaskCanceledException) { return; }
+        dialog = null;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private void CloseDialog()
+    {
+        dialogTimer?.Cancel();
+        dialog = null;
+    }
+
+    [JSInvokable]
+    public Task OnPicked(PickInfo pick)
+    {
+        picked = pick;
+        menu = pick;
+        menuOpenedAt = DateTime.UtcNow;
+        CloseDialog();
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnPickedNothing()
+    {
+        menu = null;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnLightChanged(bool on, bool byTimer)
+    {
+        lightOn = on;
+        if (!on && byTimer) ShowDialog(comments.OnEvent("light_off_timer"));
+        return InvokeAsync(StateHasChanged);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (module is not null)
+        {
+            try
+            {
+                await module.InvokeVoidAsync("dispose");
+                await module.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+            }
+        }
+        selfRef?.Dispose();
+        dialogTimer?.Cancel();
+    }
+}

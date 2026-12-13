@@ -1,0 +1,23 @@
+# .NET
+bin/
+obj/
+.vs/
+*.user
+
+# Node / generated scene bundle (built by the csproj BuildScene target)
+node_modules/
+src/ToiletEscape.Web/wwwroot/js/
+
+# Blender: auto backups, caches, regenerable previews and the raw export
+# (the used copy lives in src/ToiletEscape.Web/wwwroot/assets/)
+*.blend1
+__pycache__/
+blender/renders/
+blender/export/
+
+# IDE tooling runtime
+.github/modernize/
+
+# OS
+Thumbs.db
+.DS_Store

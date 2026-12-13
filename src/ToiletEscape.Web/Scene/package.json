@@ -1,0 +1,19 @@
+{
+  "name": "toiletescape-scene",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/main.ts --bundle --format=esm --target=es2022 --minify --sourcemap --outfile=../wwwroot/js/scene.js",
+    "watch": "esbuild src/main.ts --bundle --format=esm --target=es2022 --sourcemap --outfile=../wwwroot/js/scene.js --watch",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@babylonjs/core": "^9.39.0",
+    "@babylonjs/loaders": "^9.39.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "puppeteer-core": "^26.1.0",
+    "typescript": "^7.0.2"
+  }
+}

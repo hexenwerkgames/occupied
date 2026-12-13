@@ -1,0 +1,102 @@
+{
+  "_doc": "Player comments. Keys = 'interactable' custom property from Blender. click: shown on click, variants cycle on repeated clicks. first_click: shown once on the first click, before the click variants. event: shown once when the event happens. \\n = line break.",
+
+  "first_click": {
+    "mirror": ["Huch! Sehe ich für die Kollegen so aus?\nDie sehen mich einfach nicht."]
+  },
+
+  "event": {
+    "light_off_timer": ["Hallo? Licht?\nSogar der Bewegungsmelder vergisst, dass ich hier bin."]
+  },
+
+  "click": {
+    "door": [
+      "Abgeschlossen. Von außen.",
+      "Ich hab geklopft. Draußen wird gelacht.\nDann Schritte, die sich entfernen.",
+      "Die Tür geht nach außen auf. Irgendwas klemmt davor."
+    ],
+    "door_handle": [
+      "Der Drücker bewegt sich, aber sonst passiert nichts.",
+      "Klack. Klack. Nichts."
+    ],
+    "square_spindle": [
+      "Da fehlt der Knauf. Nur ein Vierkant guckt raus.",
+      "Mit den Fingern krieg ich den nicht gedreht.\nIch bräuchte irgendwas zum Draufstecken."
+    ],
+    "toilet": [
+      "Verstopft. Natürlich.",
+      "Ganz unten im Abfluss steckt irgendwas.\nIch will gar nicht wissen, was."
+    ],
+    "toilet_seat": [
+      "Kalt. Aber wenigstens sauber."
+    ],
+    "toilet_lid": [
+      "Zu. Wirkt stabil genug, um draufzusteigen."
+    ],
+    "flush_plate": [
+      "Die Drückerplatte sitzt etwas locker.",
+      "Lieber nicht spülen, solange das Klo verstopft ist."
+    ],
+    "sink": [
+      "Ein winziges Waschbecken. Hängt ziemlich wackelig an der Wand."
+    ],
+    "faucet": [
+      "Nur kaltes Wasser.",
+      "Der Hahn tropft noch ein bisschen nach."
+    ],
+    "siphon": [
+      "Das Rohr unterm Becken. Plastik, mit Überwurfmutter."
+    ],
+    "angle_valve": [
+      "Ein Eckventil. Mit den Fingern geht da nichts.\nDa bräuchte man was Flaches."
+    ],
+    "soap": [
+      "Ein Stück Seife. Riecht nach Krankenhaus.",
+      "Ziemlich rutschig."
+    ],
+    "mirror": [
+      "Der Spiegel hängt schief.",
+      "Das stört mich. Nur ein kleines bisschen gerade rücken …"
+    ],
+    "paper_holder": [
+      "Der Halter wackelt. Billige Dübel."
+    ],
+    "paper_holder_rod": [
+      "Eine gefederte Stange. Die kann man rausziehen."
+    ],
+    "toilet_paper": [
+      "Die Rolle klemmt.",
+      "Noch halb voll. Immerhin."
+    ],
+    "trash_bin": [
+      "Der Mülleimer. Da drin klappert was.",
+      "Den Deckel krieg ich so nicht auf."
+    ],
+    "trash_lid": [
+      "Der Deckel ist zu. Der geht nur übers Pedal auf."
+    ],
+    "trash_pedal": [
+      "Ein Tretpedal. Klemmt ein bisschen."
+    ],
+    "toilet_brush": [
+      "Die Klobürste. Die fass ich nur im Notfall an.",
+      "Okay. Das hier ist ein Notfall."
+    ],
+    "plunger": [
+      "Der Pümpel hat sich am Boden festgesaugt.",
+      "Der bewegt sich keinen Millimeter."
+    ],
+    "vent_grille": [
+      "Ein Lüftungsgitter. Vier Schrauben.",
+      "Mit den Fingernägeln krieg ich die nicht auf."
+    ],
+    "ceiling_lamp": [
+      "Neonlicht mit Bewegungsmelder.\nWenn ich zu lange stillhalte, geht es aus."
+    ],
+    "coin": [
+      "Fünfzig Cent. Passt genau in einen Schraubenschlitz."
+    ]
+  },
+
+  "fallback": ["Nichts Besonderes."]
+}

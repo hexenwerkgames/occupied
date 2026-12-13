@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk.BlazorWebAssembly">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <OverrideHtmlAssetPlaceholders>true</OverrideHtmlAssetPlaceholders>
+    <!-- TypeScript scene project has its own toolchain (npm/esbuild) -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);Scene\**</DefaultItemExcludes>
+    <SceneDir>$(MSBuildProjectDirectory)\Scene</SceneDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly" Version="10.0.16" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.DevServer" Version="10.0.16" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <SceneSources Include="$(SceneDir)\src\**\*.ts" />
+  </ItemGroup>
+
+  <!-- Bundle the Babylon.js scene into wwwroot/js/scene.js when the TypeScript sources changed -->
+  <Target Name="NpmInstallScene" BeforeTargets="BuildScene" Condition="!Exists('$(SceneDir)\node_modules')">
+    <Exec Command="npm install" WorkingDirectory="$(SceneDir)" />
+  </Target>
+
+  <Target Name="BuildScene" BeforeTargets="BeforeBuild" Inputs="@(SceneSources);$(SceneDir)\package.json"
+          Outputs="$(MSBuildProjectDirectory)\wwwroot\js\scene.js">
+    <Exec Command="npm run build" WorkingDirectory="$(SceneDir)" />
+  </Target>
+
+</Project>

@@ -1,0 +1,72 @@
+{
+  "_doc": "Navigation and action menu. views: per viewpoint (VP_* empty in Blender). turn = show turn arrows; back = viewpoint for the back button, back_label = its text; look_moves = 'Ansehen' may walk to the object's inspect view (false while standing on the lid). actions: per 'interactable', shown in the menu after tapping the object. do: look = go to the inspect view + comment from comments.de.json; goto = move to target; say = show text. only_at / not_at: viewpoints where the action is offered / hidden.",
+
+  "views": {
+    "VP_Center":       { "turn": true, "look_moves": true },
+    "VP_ToiletLid":    { "turn": true, "look_moves": false, "back": "VP_Center", "back_label": "Runterklettern" },
+    "VP_Sink":         { "look_moves": true, "back": "VP_Center", "back_label": "Zurücktreten" },
+    "VP_CrouchBin":    { "look_moves": true, "back": "VP_Center", "back_label": "Aufstehen" },
+    "VP_CrouchToilet": { "look_moves": true, "back": "VP_Center", "back_label": "Aufstehen" },
+    "VP_DoorGap":      { "look_moves": false, "back": "VP_Center", "back_label": "Aufstehen" }
+  },
+
+  "inspect_views": {
+    "sink": "VP_Sink", "faucet": "VP_Sink", "soap": "VP_Sink", "mirror": "VP_Sink",
+    "siphon": "VP_Sink", "angle_valve": "VP_Sink",
+    "trash_bin": "VP_CrouchBin", "trash_lid": "VP_CrouchBin", "trash_pedal": "VP_CrouchBin",
+    "toilet": "VP_CrouchToilet", "toilet_seat": "VP_CrouchToilet", "toilet_lid": "VP_CrouchToilet",
+    "flush_plate": "VP_CrouchToilet", "paper_holder": "VP_CrouchToilet",
+    "paper_holder_rod": "VP_CrouchToilet", "toilet_paper": "VP_CrouchToilet",
+    "toilet_brush": "VP_CrouchToilet"
+  },
+
+  "default_actions": [
+    { "label": "Ansehen", "do": "look" }
+  ],
+
+  "actions": {
+    "door": [
+      { "label": "Ansehen", "do": "look" },
+      { "label": "Klopfen", "do": "say", "text": "Ich klopfe. Draußen wird kurz gelacht.\nDann nichts mehr." },
+      { "label": "Durch den Türspalt schauen", "do": "goto", "target": "VP_DoorGap", "not_at": ["VP_DoorGap", "VP_ToiletLid"] }
+    ],
+    "toilet": [
+      { "label": "Ansehen", "do": "look" },
+      { "label": "Spülen", "do": "say", "text": "Lieber nicht. Das Klo ist verstopft." },
+      { "label": "Draufklettern", "do": "goto", "target": "VP_ToiletLid", "not_at": ["VP_ToiletLid"] }
+    ],
+    "toilet_lid": [
+      { "label": "Ansehen", "do": "look" },
+      { "label": "Draufklettern", "do": "goto", "target": "VP_ToiletLid", "not_at": ["VP_ToiletLid"] },
+      { "label": "Deckel öffnen", "do": "say", "text": "Dann kann ich nicht mehr draufsteigen.\nErst mal zu lassen.", "not_at": ["VP_ToiletLid"] }
+    ],
+    "flush_plate": [
+      { "label": "Ansehen", "do": "look" },
+      { "label": "Spülen", "do": "say", "text": "Lieber nicht. Das Klo ist verstopft." }
+    ],
+    "faucet": [
+      { "label": "Ansehen", "do": "look" },
+      { "label": "Aufdrehen", "do": "say", "text": "Kaltes Wasser. Ich dreh lieber wieder zu." }
+    ],
+    "mirror": [
+      { "label": "Ansehen", "do": "look" },
+      { "label": "Gerade rücken", "do": "say", "text": "Lieber nicht. Wer weiß, was dann passiert." }
+    ],
+    "plunger": [
+      { "label": "Ansehen", "do": "look" },
+      { "label": "Ziehen", "do": "say", "text": "Ich zieh mit aller Kraft.\nDer Pümpel bewegt sich keinen Millimeter." }
+    ],
+    "trash_bin": [
+      { "label": "Ansehen", "do": "look" },
+      { "label": "Pedal treten", "do": "say", "text": "Das Pedal klemmt. Der Deckel hebt sich nur einen Spalt." }
+    ],
+    "trash_pedal": [
+      { "label": "Ansehen", "do": "look" },
+      { "label": "Treten", "do": "say", "text": "Das Pedal klemmt. Der Deckel hebt sich nur einen Spalt." }
+    ],
+    "vent_grille": [
+      { "label": "Ansehen", "do": "look" },
+      { "label": "Auf den Klodeckel steigen", "do": "goto", "target": "VP_ToiletLid", "not_at": ["VP_ToiletLid"] }
+    ]
+  }
+}

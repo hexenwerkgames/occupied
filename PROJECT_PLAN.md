@@ -1,0 +1,152 @@
+# ToiletEscape – Projektplan
+
+Arbeitstitel: **„Besetzt“**
+Teil einer 12-teiligen Spieleserie zum Thema Mobbing am Arbeitsplatz (Teile haben jeweils eigenes Gameplay, kein gemeinsames Tech-Fundament).
+
+Stand: 2026-12-13
+
+---
+
+## 1. Prämisse
+
+- Ego-Perspektive. Kollegen haben den Spieler „aus Spaß“ in der Büro-Toilette eingesperrt.
+- Vorbereitung der Kollegen: Innen-Drehknauf abgeschraubt (nur Vierkant-Stift übrig), von außen per Notentriegelung abgeschlossen, Keil unter die Tür (Tür öffnet nach außen). Knauf ins Klo geworfen, Klo mit Klopapier verstopft.
+- Handy liegt am Schreibtisch.
+- Spannungsmechanik: Licht am Bewegungsmelder – nach ~40 s ohne Bewegung dunkel.
+
+## 2. Raum
+
+- 1,30 × 1,30 m, Deckenhöhe 2,40 m (Rasterdecke). Soll sehr beengt wirken.
+- Inhalt: WC (Unterputz-Spülkasten mit Drückerplatte), Waschbecken (mit Eckventil), Spiegel (hängt schief), Seife, Klopapierhalter mit Rolle, Mülleimer (Tretpedal), Klobürste, Pümpel, Lüftungsgitter (Decke über WC), Deckenlampe, Tür mit Spalt unten.
+- Mülleimer-Inhalt: Papierhandtücher, Kaffeebecher, Büroklammer, Haargummi, zerknüllter Ausdruck (Meme über den Spieler).
+- **Unter dem Pümpel: 50-Cent-Münze.** Der Pümpel klebt per Unterdruck am Boden; wer ihn hochreißt, löst die Lampen-Kaskade aus (Stiel trifft Deckenlampe).
+
+```text
+                 Nord (Vorwand)
+        Lüftungsgitter (Decke, über WC)
+     ┌───────────────────────────────┐
+     │         ┌───────┐ Klopapier   │
+     │         │  WC   │ Bürste      │
+  T  [         └───────┘             │
+  Ü  [                     ┌───────┐ │ Spiegel
+  R  [                     │Waschb.│ │ (Ostwand)
+     │                     └───────┘ │
+     │ Mülleimer            Pümpel   │
+     └───────────────────────────────┘
+                     Süd
+```
+
+## 3. Steuerung / Kamera
+
+- Kein freies Gehen. Feste Standpunkte, weiche Übergänge. Touch und Maus gleichwertig.
+- **Umsehen-Pad** unten rechts (Daumenzone), Kreuz wie bei Dungeon Crawlern, aber ohne Gehen: ↶ ↷ drehen um 90° (nur an Standpunkten mit `turn`, sonst gedimmt), ▲ ▼ neigen um 35°, Mitte = geradeaus. Tastatur: Pfeile/WASD, Leertaste = geradeaus, Esc = zurück. Freies Umsehen: Rechtsklick + Ziehen (Desktop), optional „Ziehen zum Umsehen“ (Touch).
+- „Runterschauen“ (▼) und „Runterklettern“ (Zurück-Button) bewusst getrennt – sonst steigt man versehentlich vom Klodeckel.
+- **Interaktion:** Objekt antippen/anklicken → Aktionsmenü am unteren Rand (z. B. WC: Ansehen / Spülen / Draufklettern). Keine Standpunkt-Buttons; Orte erreicht man über Objekte.
+- **Zurück:** klarer Button unten mittig (z. B. „Runterklettern“ auf dem Klodeckel, „Aufstehen“ in gebückten Ansichten); man schaut danach in Richtung des zuletzt Betrachteten.
+- Daten: `wwwroot/data/interactions.de.json` (Ansichten, Zurück-Ziele, Aktionen pro `interactable`).
+- Standpunkte: Mitte (Start), vor Waschbecken, gebückt am Mülleimer/Klo, am Türspalt (Boden), auf Klodeckel stehend.
+- FOV ~60°, Augenhöhe 1,60 m.
+- Art Style: nicht extrem detailliert, eher realistisch.
+
+## 4. Kern-Designprinzip: Eskalation (inspiriert vom Loriot-Sketch „Das Bild hängt schief“)
+
+- Jede gut gemeinte Handlung hat eine Nebenwirkung. Der Raum wird nach und nach zerstört – unbeabsichtigt, unvermeidbar.
+- **Zerstörung ist Fortschritt:** Was kaputtgeht, wird zum Werkzeug.
+- Kaskaden sind **geskriptet** (festes Ergebnis, kein Softlock), Physik nur für die Darstellung.
+- Loriots Namen/Originaltexte nicht im Spiel verwenden; Prinzip als Hommage ok.
+
+### Kaskaden (Entwurf)
+
+| Auslöser | Kaskade | Ergebnis |
+|---|---|---|
+| Spiegel geraderücken | Schraube fällt in Abfluss, Spiegel kippt, streift Seifenschale, Seife auf Boden, Spiegel ins Becken, Ecke bricht | Spiegelscherbe, Seife am Boden (Rutschgefahr) |
+| Klopapier abreißen (klemmt) | Halter reißt aus der Wand, Federstange springt weg | Stange, Feder, Loch in Wand |
+| Pümpel löst sich ruckartig (vom Boden oder aus dem Klo) | Stiel trifft Deckenlampe, hängt am Kabel | Vom Boden: Münze frei · aus dem Klo: Klo teils frei · Lampe hängt (Gefahr) |
+| Auf Klodeckel steigen | Scharnier bricht, Fuß rutscht ab, Knie löst Spülung aus | Höhe, Wasser steigt (wenn verstopft) |
+| Waschbecken als Stufe/Stütze | Becken löst sich, Rohr bricht, Fontäne | Höhe, Flut-Timer |
+| Mülleimer-Pedal | Deckel trifft Bürstenhalter, Bürste fliegt hinters Klo | Müll durchsuchbar |
+| Mülleimer als Hocker | Hält einmal, bricht beim zweiten Mal | Höhe (einmalig) |
+| Lüftungsgitter öffnen | Deckenplatte hebt sich, Staub, Fundstück fällt | Stimmen der Kollegen hörbar, Fundstück |
+
+## 5. Nicht-linearer Fortschritt: Bedürfnisse mit mehreren Quellen
+
+| Bedürfnis | Quellen |
+|---|---|
+| Vierkant drehen | Knauf aus Klo · Vierkantrohr vom Papierhalter (plattdrücken) · Federstange + Haargummi (schwer) |
+| Schrauben lösen | Münze (unter dem Pümpel) · Spiegelscherbe · Fingernagel (bricht) |
+| Haken | Büroklammer · Feder vom Papierhalter · Bügel aus Mülleimer |
+| Stiel | Klobürste · Pümpel · Stange vom Papierhalter |
+| Höhe | Klodeckel · Mülleimer (einmal) · Waschbecken (löst Flut aus) |
+| Keil weg | Stiel durch Türspalt · Tür mit Anlauf · Flutwasser schwemmt Keil weg |
+| Flut stoppen | Eckventil (Münze/Scherbe) · Ventil hinter Drückerplatte · Tür öffnen |
+
+## 6. Tod / Fail-States
+
+1. **Ertrinken:** Waschbecken abgerissen oder Dauerspülung bei verstopftem Klo. Türspalt ist abgedichtet (durchweichte Papierhandtücher/Müllbeutel vorgerutscht, oder Kollegen haben von außen abgeklebt „damit es nicht stinkt“). Zeitraffung ~3–4 min. Klodeckel verschafft Zeit.
+2. **Stromschlag:** Herunterhängende Lampe fällt ins Wasser, während Spieler im Wasser steht.
+3. **Ohnmacht (nicht tödlich):** Ausrutschen auf Seife → Zeitverlust, Wasser höher.
+- Neustart mit trockenem Kommentar, kein Pathos.
+
+## 7. Narrative & Thema
+
+- Spiegel als innere Stimme: beschlägt (warmes Wasser) → erst verinnerlichte Abwertung („Stell dich nicht so an“, „War doch nur Spaß“), später Botschaft eines früheren Opfers („Du bist nicht allein“).
+- Früheres Opfer: Zettel (z. B. im Lüftungsschacht) → zeigt Systematik, stiftet Solidarität.
+- Lüftungsschacht: Gespräche der Kollegen hörbar (Hinweis auf Knauf im Klo).
+- Ton: Ekel-Humor ok, aber das Lachen der Kollegen darf nicht kippen – Spielfigur findet es nicht witzig.
+- **Ende:** Tür geht auf, Kollegen/Chefin stehen davor, Raum verwüstet. Spielfigur: „Der Spiegel… hing schief.“ → Opfer steht als Täter da (Kernthema). Entscheidung: rechtfertigen / beschuldigen / dokumentieren (Beweise: Meme-Ausdruck, Stimmen, Zettel).
+
+## 8. Technik – Stand der Entscheidung
+
+**Offen: Unity vs. Blazor + Babylon.js.**
+
+- Unity-Vorteile: Timeline/Physik im Editor, Lightmapping, Plattformen, Team-Know-how.
+- Babylon-Vorteile: kleiner Build (~3–6 MB vs. Unity WebGL ~10–40 MB), schnelles Laden, Web-Einbettung.
+- Portierung Unity → Babylon = Neuentwicklung (nur Modelle/Layout/Design-Wissen übertragbar). Unity nur als bewusster Wegwerf-Prototyp (1–2 Wochen) sinnvoll.
+- Vorschlag: Unity-WebGL-Build früh messen, dann entscheiden.
+
+### Wenn Blazor + Babylon.js
+
+- Blazor WASM (C#): Spiellogik, Zustände, Kaskaden-System, Inventar, Wasserstand, UI.
+- Babylon.js (TS) + Havok: Rendering, Physik, Kamera, Wasser-Shader. Interop grob halten (Events hoch, Befehle runter, nichts pro Frame).
+- „Level-Editor“-Pipeline:
+  1. **Blender** = Layout, Licht backen (Cycles), Bruchstücke (Cell Fracture), Custom Properties → glTF `extras` → Babylon `metadata`. Standpunkte als Empties `VP_*`.
+  2. **Babylon Inspector** für Live-Tweaks.
+  3. **Blazor Dev-Panel**: Kaskaden als JSON (Steps mit Zeit, Aktion, Ziel), abspielen/Zeitlupe/Timing-Regler, Objektzustände setzen, Bedürfnis-Graph zur Softlock-Erkennung.
+
+## 9. Blender-Mockup & Assets
+
+- Blender: `E:\Games\Steam\steamapps\common\Blender\blender.exe` (5.3.1, Steam).
+- **Master ist `blender/toilet_room.blend`.** Der Raum wird nicht mehr neu generiert. `build_room.py` war der initiale Generator und verweigert das Überschreiben (nur mit `-- --force`).
+- Änderungen: als einmalige, nummerierte Edit-Scripts in `blender/scripts/edits/` (z. B. `001_door_west_wall.py`), die die Master-Datei öffnen, gezielt ändern, speichern und `export/toilet_room.glb` neu exportieren. Oder manuell in Blender.
+- Vorschau: `blender -b --factory-startup --python blender/scripts/render_views.py` (liest Standpunkte aus den `VP_*`-Empties, speichert nicht; Cycles GPU/OptiX, ~35 s) → `blender/renders/`.
+- Gemeinsame Helfer: `blender/scripts/common.py`.
+- Koordinaten (Blender): X = Ost, Y = Nord, Z = oben. Raum innen x/y 0..1,3, z 0..2,4.
+- Layout: WC Nord vor Vorwand (y 1,12–1,3, Höhe 1,2 m, Ablage oben) · Waschbecken + Spiegel Ost · **Tür West** (gegenüber Waschbecken, Öffnung y 0,325–1,075, Drücker am Südende, öffnet nach außen) · Mülleimer SW-Ecke · Klobürste rechts neben WC unter dem Papierhalter · Pümpel SO-Ecke neben Waschbecken · Lüftung Decke über WC · Lampe Rasterdecke Mitte.
+- **Entscheidung:** Wand-WC mit Unterputz-Spülkasten (Vorwand + Drückerplatte) – passt besser als das heruntergeladene Stand-WC-Asset. WC wird selbst modelliert/verfeinert.
+- **Asset-Quelle:** `E:\_Hexenwerk\2026\Workfiles\ToiletEscape` (vom User heruntergeladene Free-Assets, Sammelordner). Nur tatsächlich verwendete Assets werden ins Projekt übernommen (nach `blender/assets/`), Lizenz je Asset dokumentieren. Platzhalter im Script werden dann durch Asset-Import mit Einpassen in die Platzhalter-Bounding-Box ersetzt; Custom Properties bleiben am Objekt.
+
+## 10. Web-Viewer (Blazor WASM + Babylon.js)
+
+- Projekt: `src/ToiletEscape.Web` (.NET 10 Blazor WASM). 3D-Szene in TypeScript unter `src/ToiletEscape.Web/Scene/` (Babylon.js 9.39, esbuild → `wwwroot/js/scene.js`).
+- Starten: `cd src/ToiletEscape.Web; dotnet run --launch-profile http` → http://localhost:5094/. `dotnet build` baut das Scene-Bundle bei geänderten `.ts`-Dateien automatisch mit (MSBuild-Target, `npm install` beim ersten Mal).
+- Schneller iterieren: `cd Scene; npm run watch` und im Browser neu laden. Im Debug lädt Blazor `scene.js` mit Query-Parameter an der fingerprinted Import-Map vorbei, sonst blockiert der Integrity-Check ein neu gebautes Bundle.
+- Szene kommt aus Blender: jeder glb-Export (`common.export_gltf`) kopiert `toilet_room.glb` nach `wwwroot/assets/`.
+- Aufteilung: Babylon = Rendering, Licht, Kamera, Hover/Pick (meldet Objekt + Custom Properties). C# (`SceneInterop.cs`, `Pages/Home.razor`) = Anzeigenamen, „Klick auf Objekt → welcher Standpunkt“, UI.
+- Licht: Neonpanel als breites Spotlicht nach unten (kalt, PCF-Schatten; Decke/Lüftung vom Direktlicht ausgenommen), Reflection-Probe (512, **linearSpace=true** – sonst doppelt gamma-dekodiert und Chrom wird schwarz; einmalig nach Shader-Compile + 10 Frames, `realTimeFiltering` für raue Materialien, M_Chrome mit environmentIntensity-Boost) als Umgebung, Hemi-Fill, Flurlicht + leuchtender Flurboden → Lichtstreifen unter der Tür. Spiegel = echte MirrorTexture. Post: SSAO, ACES, Bloom, Vignette.
+- **Kein Flackern** (User-Feedback: anstrengend) – auch kein animiertes Filmkorn. Licht ist an oder aus.
+- Bewegungsmelder: Licht geht nach `motion_sensor_timeout` (40 s, aus Blender) ohne Eingabe aus, bei Bewegung wieder an.
+- Fliesen: in Babylon prozedural (Canvas-Texturen, UVs aus Weltkoordinaten), weil Blenders prozedurale Materialien nicht im glTF landen. Später durch gebackene Texturen ersetzbar.
+- Dev-Check: `cd Scene; node tools/shots.mjs [url] [outDir]` macht Screenshots aller Standpunkte mit lokalem Edge/Chrome (puppeteer-core). Debug-Hook im Browser: `window.__toilet` (`goTo`, `setLight`, `scene`).
+- Offen: Bundle 7,7 MB (komplettes Babylon) → gezielte Imports; Fliesen-Normalmap; WC-Form.
+- Spieler-Kommentare: `wwwroot/data/comments.de.json` (Keys = `interactable`-Property aus Blender). `click` = beim Anklicken, Varianten rotieren; `first_click` = einmalig beim ersten Anklicken, vor den Varianten (z. B. Spiegel); `event` = einmalig (z. B. `light_off_timer`). Anzeige als Dialogpanel unten mittig (`CommentBook` in `Comments.cs`). Engine-unabhängiges Format, später auch für Unity nutzbar.
+- Story: Der Spieler hat **kein Spiegelbild** – bewusstes Story-Element (am Arbeitsplatz unsichtbar gemacht). Erster Klick auf den Spiegel löst den Kommentar aus.
+
+## 11. Nächste Schritte
+
+- [x] Konzept & Designprinzip
+- [x] Raum-Mockup per Python-Script (headless), Vorschau-Renders aus den Standpunkten → `blender/`
+- [x] Interaktiver Raum-Viewer (Blazor + Babylon.js) mit Standpunkten, Licht, Spiegel
+- [ ] Assets sichten (Lizenz, Polycount, Passform), Auswahl übernehmen, WC-Form verfeinern
+- [ ] Lichtstimmung (Neonröhre, kälter, unangenehmer), Gebrauchsspuren
+- [ ] Engine-Entscheidung (Einsatzkontext klären: Download/App vs. Einbettung in Web-Plattform)
+- [ ] Prototyp: Standpunkt-Kamera, Interaktion, eine komplette Kaskade (Spiegel), Wasserstand mit Tod
