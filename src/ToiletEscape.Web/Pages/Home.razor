@@ -179,7 +179,7 @@
     private string? selectedItem;
 
     private readonly WaterSim water = new();
-    private double sentSink = -1, sentFloor = -1;
+    private double sentSink = -1, sentFloor = -1, sentToilet = -1, sentFloorToilet = -1;
     private readonly CancellationTokenSource lifetime = new();
     private ViewRule View => interactions.ViewFor(currentViewpoint);
 
@@ -409,8 +409,12 @@
             while (await timer.WaitForNextTickAsync(token))
             {
                 var now = DateTime.UtcNow;
-                water.Step((now - last).TotalSeconds, game.Get("faucet") == "on", game.Get("sink_drain") == "clogged",
-                           game.Get("sink_damage") == "broken");
+                water.Step((now - last).TotalSeconds, new WaterInput(
+                    FaucetOn: game.Get("faucet") == "on",
+                    SinkClogged: game.Get("sink_drain") == "clogged",
+                    SinkBroken: game.Get("sink_damage") == "broken",
+                    FlushJammed: game.Get("toilet_flush") == "jammed",
+                    ToiletClogged: game.Get("toilet_drain") == "clogged"));
                 last = now;
                 await SyncWater();
             }
@@ -431,8 +435,18 @@
             sentSink = water.Sink;
             await module.InvokeVoidAsync("setLevel", "Sink_Water", water.Sink);
         }
-        // Floor_Water: 0..1 = puddle spreading, above 1 = metres of water in the room
-        var floor = water.Floor + water.Room;
+        if (Math.Abs(water.Toilet - sentToilet) > 0.004)
+        {
+            sentToilet = water.Toilet;
+            await module.InvokeVoidAsync("setLevel", "Toilet_Water", water.Toilet);
+        }
+        if (Math.Abs(water.FloorToilet - sentFloorToilet) > 0.004)
+        {
+            sentFloorToilet = water.FloorToilet;
+            await module.InvokeVoidAsync("setLevel", "Floor_WaterToilet", water.FloorToilet);
+        }
+        // Floor_Water: 0..1 = puddle spreading from the sink, above 1 = metres of water in the room
+        var floor = water.Room > 0 ? 1 + water.Room : water.FloorSink;
         if (Math.Abs(floor - sentFloor) > 0.004)
         {
             sentFloor = floor;
@@ -463,7 +477,11 @@
             else if (danger > 0) await InvokeAsync(StateHasChanged);
         }
 
-        var text = water.Overflowing ? comments.OnEvent("sink_overflow") : null;
+        var text = water.SinkOverflowing
+            ? comments.OnEvent(game.Get("sink_damage") == "broken" ? "sink_spill" : "sink_overflow")
+            : null;
+        if (water.ToiletOverflowing) text ??= comments.OnEvent("toilet_overflow");
+        if (water.Toilet >= 0.85) text ??= comments.OnEvent("toilet_almost_full");
         if (water.Sink >= 0.85) text ??= comments.OnEvent("sink_almost_full");
         if (water.Floor >= 0.45) text ??= comments.OnEvent("floor_spreading");
         if (text is not null)

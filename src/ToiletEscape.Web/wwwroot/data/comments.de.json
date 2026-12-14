@@ -13,6 +13,9 @@
     "flood_waist": ["Hüfthoch. Irgendwas treibt an mir vorbei. Ich will nicht wissen, was.\nWenn ich nicht bald was tue, wird das hier mein letzter Arbeitstag."],
     "flood_chin": ["Das Wasser steht mir bis zum Kinn.\nHallo? HALLO?!"],
     "sink_overflow": ["Es läuft über!\nDas Wasser klatscht auf die Fliesen."],
+    "sink_spill": ["Das Wasser läuft über die Bruchkante direkt auf den Boden.\nDas Becken hält ja nichts mehr."],
+    "toilet_almost_full": ["Das Klo ist randvoll. Die Spülung rauscht weiter.\nDas ist nicht gut. Das ist überhaupt nicht gut."],
+    "toilet_overflow": ["Es schwappt über den Rand!\nKlowasser. Auf dem Boden. An meinen Schuhen."],
     "floor_spreading": ["Der ganze Boden schwimmt.\nUnter der Tür läuft nichts raus. Natürlich nicht."]
   },
 
@@ -73,7 +76,7 @@
     ],
     "soap": [
       "Ein Stück Seife. Riecht nach Krankenhaus.",
-      "Ziemlich rutschig."
+      "Ausgetrocknet und rissig. Die liegt hier schon länger."
     ],
     "mirror": [
       "Der Spiegel hängt schief.",
@@ -122,6 +125,7 @@
     "trash_bin@closed": ["Der Mülleimer. Da drin klappert was.", "Der Deckel geht nur übers Pedal auf."],
     "faucet@on": ["Das Wasser läuft. Kalt."],
     "plunger@loosening": ["Er sitzt schon etwas lockerer."],
+    "toilet_lid@broken": ["Der Deckel liegt in Stücken in der Schüssel.\nDarauf steige ich nicht mehr."],
     "toilet_lid@open": ["Der Deckel ist offen. Lieber nicht zu genau hinsehen."],
     "soap@taken": ["Weg. Die hab ich eingesteckt."],
     "mirror@crooked_other": ["Jetzt hängt er zur anderen Seite schief.\nDas ist noch schlimmer."],
@@ -130,8 +134,11 @@
     "toilet_paper@taken": ["Da hing mal Klopapier."],
     "paper_holder@ripped": ["Der Halter liegt am Boden. Zwei Löcher in der Wand.\nDas fällt bestimmt keinem auf."],
     "paper_holder_fallen": ["Der Halter liegt am Boden. Die Arme sind aus Vierkantrohr."],
+    "soap_wall": ["Die Seife steckt halb in der Wand. Wie ein Wurfpfeil.\nIch glaube, die bleibt jetzt da.",
+                  "Hier wäscht sich jetzt erst recht niemand mehr die Hände."],
+    "tile_cracks": ["Gesprungen. Da ist die Seife eingeschlagen.", "Noch eine. Die Seife war gründlich."],
     "wall_holes": ["Zwei Dübellöcher. Das fällt bestimmt keinem auf."],
-    "vent_grille@open": ["Ein schwarzes Loch in der Decke. Ganz hinten liegt was Helles.\nUnd von irgendwo kommen Stimmen."],
+    "vent_grille@open": ["Ein schwarzes Loch in der Decke. Ganz hinten glänzt was.\nUnd von irgendwo kommen Stimmen."],
     "door_knob": ["Da unten im Wasser glänzt was Rundes.\nIst das … ein Drehknauf?"],
     "door_knob@taken": ["Nichts mehr da."],
     "spring_rod": ["Die Federstange vom Halter. Liegt einfach so rum."],

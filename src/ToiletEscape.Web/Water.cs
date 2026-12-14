@@ -1,10 +1,17 @@
 namespace ToiletEscape.Web;
 
+/// <summary>What the water sources are doing right now (from the game state).</summary>
+public readonly record struct WaterInput(
+    bool FaucetOn, bool SinkClogged, bool SinkBroken, bool FlushJammed, bool ToiletClogged);
+
 /// <summary>
-/// Water levels of the sink (0..1), the floor puddle (0..1) and the room (metres above the floor).
-/// Running faucet + open drain = small pool around the drain; clogged drain = the basin fills, overflows,
-/// the puddle covers the floor, then the room fills up - over eye height means drowning.
-/// The room never drains (the door gap is too thin); turning the faucet off stops the rise.
+/// Water levels: sink basin (0..1), toilet bowl (0 = normal, 0.5 = clogged, 1 = brim-full), one floor puddle per
+/// source (0..1) and the room (metres above the floor).
+/// Sink: running faucet + open drain = small pool; clogged drain = the basin fills and overflows; a broken basin
+/// holds nothing, the water runs over the break onto the floor at once.
+/// Toilet: a jammed flush keeps running; with the toilet clogged the bowl fills up and overflows.
+/// Once a puddle covers the floor and its source keeps running, the room fills (faster with both sources).
+/// The room never drains (the door gap is too thin); stopping the sources stops the rise.
 /// </summary>
 public sealed class WaterSim
 {
@@ -15,39 +22,89 @@ public sealed class WaterSim
     private const double FloorPerSecond = 0.025;   // overflow: puddle covers the floor after ~40 s
     private const double RoomPerSecond = 0.012;    // then ~2 min until eye height (exaggerated, it's a game)
     public const double RoomMax = 2.4;             // just under the ceiling
-    private const double BrokenRimLevel = 0.8;
+
+    public const double ToiletFree = 0.03;         // normal standing water
+    public const double ToiletClogged = 0.5;       // the colleagues' paper: water stands high
+    private const double ToiletFillPerSecond = 0.04;   // jammed flush, clogged: brim-full after ~12 s
+    private const double ToiletSinkPerSecond = 0.01;   // clogged: seeps away very slowly
+    private const double ToiletDrainPerSecond = 0.15;
 
     public double Sink { get; private set; }
-    public double Floor { get; private set; }
+    public double Toilet { get; private set; } = ToiletClogged;
+    public double FloorSink { get; private set; }
+    public double FloorToilet { get; private set; }
     public double Room { get; private set; }
-    public bool Overflowing { get; private set; }
+    public bool SinkOverflowing { get; private set; }
+    public bool ToiletOverflowing { get; private set; }
 
-    /// <param name="brokenRim">a piece of the rim is missing: the basin overflows earlier, through the gap</param>
-    public void Step(double dt, bool faucetOn, bool clogged, bool brokenRim = false)
+    /// <summary>Puddle from either source, for "the floor is swimming" (0..1).</summary>
+    public double Floor => Math.Max(FloorSink, FloorToilet);
+
+    public void Step(double dt, WaterInput w)
     {
-        Overflowing = false;
-        var full = brokenRim ? BrokenRimLevel : 1;
-        if (faucetOn && clogged)
+        StepSink(dt, w);
+        StepToilet(dt, w);
+        var full = 0;
+        if (SinkOverflowing)
         {
-            Sink = Math.Min(full, Sink + FillPerSecond * dt);
-            if (Sink >= full)
-            {
-                Overflowing = true;
-                if (Floor < 1) Floor = Math.Min(1, Floor + FloorPerSecond * dt);
-                else Room = Math.Min(RoomMax, Room + RoomPerSecond * dt);
-            }
+            FloorSink = Math.Min(1, FloorSink + FloorPerSecond * dt);
+            if (FloorSink >= 1) full++;
         }
-        else if (faucetOn)
+        if (ToiletOverflowing)
+        {
+            FloorToilet = Math.Min(1, FloorToilet + FloorPerSecond * dt);
+            if (FloorToilet >= 1) full++;
+        }
+        if (full > 0) Room = Math.Min(RoomMax, Room + RoomPerSecond * full * dt);
+    }
+
+    private void StepSink(double dt, WaterInput w)
+    {
+        SinkOverflowing = false;
+        if (w.SinkBroken)
+        {
+            // half the basin is gone: nothing stays in it, the tap water runs straight onto the floor
+            Sink = 0;
+            SinkOverflowing = w.FaucetOn;
+            return;
+        }
+        if (w.FaucetOn && w.SinkClogged)
+        {
+            Sink = Math.Min(1, Sink + FillPerSecond * dt);
+            SinkOverflowing = Sink >= 1;
+        }
+        else if (w.FaucetOn)
         {
             // the drain keeps up: the level settles at a small pool (drains down if it was higher)
             Sink = Sink < PoolLevel
                 ? Math.Min(PoolLevel, Sink + PoolEasePerSecond * dt)
                 : Math.Max(PoolLevel, Sink - DrainPerSecond * dt);
         }
-        else if (!clogged)
+        else if (!w.SinkClogged)
         {
             Sink = Math.Max(0, Sink - DrainPerSecond * dt);
         }
         // faucet off + clogged: the water just stands
+    }
+
+    private void StepToilet(double dt, WaterInput w)
+    {
+        ToiletOverflowing = false;
+        if (w.FlushJammed && w.ToiletClogged)
+        {
+            Toilet = Math.Min(1, Toilet + ToiletFillPerSecond * dt);
+            ToiletOverflowing = Toilet >= 1;
+        }
+        else if (w.ToiletClogged)
+        {
+            Toilet = Toilet > ToiletClogged
+                ? Math.Max(ToiletClogged, Toilet - ToiletSinkPerSecond * dt)
+                : Math.Min(ToiletClogged, Toilet + ToiletDrainPerSecond * dt);   // re-clogged: back up to the paper
+        }
+        else
+        {
+            // free drain (a jammed flush just keeps rinsing)
+            Toilet = Math.Max(ToiletFree, Toilet - ToiletDrainPerSecond * dt);
+        }
     }
 }
