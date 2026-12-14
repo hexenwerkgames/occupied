@@ -31,6 +31,7 @@ public sealed record VisualSpec(
     [property: JsonPropertyName("carry")] string[]? Carry = null,
     [property: JsonPropertyName("lamp")] double[]? Lamp = null,
     [property: JsonPropertyName("corridor")] double? Corridor = null,
+    [property: JsonPropertyName("tint")] Dictionary<string, double[]>? Tint = null,
     [property: JsonPropertyName("stagger")] double? Stagger = null,
     [property: JsonPropertyName("delay")] double? Delay = null);
 

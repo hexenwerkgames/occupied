@@ -93,6 +93,7 @@ export interface VisualDto {
   carry?: string[];  // nodes lifted out together with the plunge, then hidden
   lamp?: number[];   // damaged ceiling lamp: [level 0..1, r, g, b, shift_m] - dim, tinted, light from one end
   corridor?: number; // corridor light behind the door, 0..1 (fades; instant when not animated)
+  tint?: Record<string, number[]>; // mesh name -> [r, g, b] base colour (fades); [] = back to the original
   stagger?: number;  // animated only: the player nearly falls over (strength, 1 = full)
   delay?: number;    // animated only: seconds before this visual starts (e.g. until something hits)
 }
@@ -144,6 +145,7 @@ const STAGGER_PITCH = 0.14;    // rad, head tips back (looks up)
 const STAGGER_ROLL = 0.06;
 const TURN_SECONDS = 0.45;
 const HINGE_SECONDS = 0.6;   // time for a 180 degree swing
+const TINT_SECONDS = 2.5;    // a tinted surface (dirty toilet water) blends to its new colour
 const LEVEL_FOLLOW = 3;      // water surfaces ease towards their target level (1/s)
 const LOOK_STEP = (35 * Math.PI) / 180;   // one tilt step of the look pad
 const NAV_KEYS: Record<string, string> = {
@@ -287,6 +289,7 @@ class ToiletViewer {
   private selected: Node | null = null;  // object whose action menu is open
   private hinges = new Map<Node, Hinge>();
   private levels = new Map<Node, { current: number; target: number }>();
+  private tints = new Map<AbstractMesh, { original: Color3; from: Color3; to: Color3; t: number }>();
   private motions: Motion[] = [];
   private staggerT = -1;            // < 0: no stagger running
   private staggerStrength = 0;
@@ -535,6 +538,9 @@ class ToiletViewer {
     for (const [names, open] of [[v.open, true], [v.close, false]] as const) {
       for (const name of names ?? []) for (const n of byName(name)) this.setHinge(n, open, animate);
     }
+    for (const [name, rgb] of Object.entries(v.tint ?? {})) for (const n of byName(name)) {
+      if (n instanceof AbstractMesh) this.setTint(n, rgb, animate);
+    }
     if (typeof v.corridor === "number") {
       this.corridor.target = v.corridor;
       if (!animate) this.corridor.level = v.corridor;
@@ -674,6 +680,43 @@ class ToiletViewer {
     const back = new Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     this.staggerOffset.copyFrom(back.scale(STAGGER_BACK * a)).addInPlaceFromFloats(0, -STAGGER_DOWN * a, 0);
     return { pitch: -STAGGER_PITCH * a, roll: STAGGER_ROLL * a };
+  }
+
+  /** Base colour of a mesh's own material copy: blends to rgb; an empty rgb restores the original. */
+  private setTint(m: AbstractMesh, rgb: number[], animate: boolean) {
+    let tint = this.tints.get(m);
+    if (!tint) {
+      if (!m.material) return;
+      m.material = m.material.clone(m.material.name + "_tint");
+      const c = this.baseColor(m);
+      if (!c) return;
+      tint = { original: c.clone(), from: c.clone(), to: c.clone(), t: 1 };
+      this.tints.set(m, tint);
+    }
+    tint.from = this.baseColor(m)?.clone() ?? tint.original.clone();
+    tint.to = rgb.length >= 3 ? new Color3(rgb[0], rgb[1], rgb[2]) : tint.original.clone();
+    tint.t = animate ? 0 : 1;
+    this.applyTint(m, tint);
+  }
+
+  private baseColor(m: AbstractMesh): Color3 | null {
+    const mat = m.material;
+    if (mat instanceof PBRMaterial) return mat.albedoColor;
+    if (mat instanceof StandardMaterial) return mat.diffuseColor;
+    return null;
+  }
+
+  private applyTint(m: AbstractMesh, tint: { from: Color3; to: Color3; t: number }) {
+    const c = this.baseColor(m);
+    if (c) Color3.LerpToRef(tint.from, tint.to, easeInOut(tint.t), c);
+  }
+
+  private updateTints(dt: number) {
+    for (const [m, tint] of this.tints) {
+      if (tint.t >= 1) continue;
+      tint.t = Math.min(1, tint.t + dt / TINT_SECONDS);
+      this.applyTint(m, tint);
+    }
   }
 
   private updateLevels(dt: number) {
@@ -1142,6 +1185,7 @@ class ToiletViewer {
     const now = performance.now() / 1000;
     // a failing effect must never freeze the camera
     for (const [name, step] of [["hinges", () => this.updateHinges(dt)], ["levels", () => this.updateLevels(dt)],
+                                 ["tints", () => this.updateTints(dt)],
                                  ["motions", () => this.updateMotions(dt)]] as const) {
       try { step(); } catch (err) { this.reportOnce(name, err); }
     }
