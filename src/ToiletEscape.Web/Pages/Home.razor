@@ -66,7 +66,10 @@
                     <h2>@e.ReportTitle</h2>
                     <ul>@foreach (var l in lines) { <li>@l</li> }</ul>
                 }
-                <p class="ending-footer">@e.Footer</p>
+                @if (!string.IsNullOrEmpty(e.Footer))
+                {
+                    <p class="ending-footer">@e.Footer</p>
+                }
                 <button class="ending-restart" @onclick="Restart">@e.Restart</button>
             </div>
         </div>
@@ -74,7 +77,8 @@
 
     @if (dialog is not null)
     {
-        <div class="hud hud-dialog" @key="dialogId" @onclick="CloseDialog">@dialog</div>
+        <div class="hud hud-dialog" @key="dialogId" @onclick="NextDialogPage">@dialog@if (dialogPages.Count > 0)
+            {<span class="dialog-more">▸</span>}</div>
     }
 
     @if (ready && menu is null)
@@ -186,7 +190,7 @@
     private CommentBook comments = CommentBook.Empty;
     private string? dialog;
     private int dialogId;
-    private CancellationTokenSource? dialogTimer;
+    private readonly Queue<string> dialogPages = new();
 
 #if DEBUG
     // Bypass the fingerprinted import map entry and the browser cache, so a fresh
@@ -248,6 +252,12 @@
         if (shownEnding is not null)
         {
             if (nav is "enter" or "center") Restart();
+            return;
+        }
+        if (menu is null && dialog is not null && nav is "enter" or "center")
+        {
+            NextDialogPage();
+            await InvokeAsync(StateHasChanged);
             return;
         }
         if (menu is not null && await OnMenuKey(nav))
@@ -361,11 +371,19 @@
             case "look":
                 if (interactions.InspectViewFor(target.Interactable, currentViewpoint) is { } view) await GoTo(view);
                 var id = interactions.Resolve(target.Interactable);
-                ShowDialog(comments.OnClick(id, game.Get(id)));
+                // an alias part (door handle) keeps its own comments, but with the state of its owner
+                var commentKey = comments.Has(target.Interactable) ? target.Interactable : id;
+                ShowDialog(comments.OnClick(commentKey, game.Get(id)));
                 break;
             case "ending":
                 ShowDialog(action.Text);
                 _ = ShowEndingLater();
+                break;
+            case "bail":
+                water.Bail(BailMetres);
+                SyncRoomWaterState();
+                ShowDialog(JoinText(action.Text, water.Room <= 0
+                    ? "Geschafft. Auf den Fliesen steht nur noch ein nasser Film." : null));
                 break;
             case "goto" when action.Target is not null:
                 await GoTo(action.Target);
@@ -416,6 +434,7 @@
                     FlushJammed: game.Get("toilet_flush") == "jammed",
                     ToiletClogged: game.Get("toilet_drain") == "clogged"));
                 last = now;
+                SyncRoomWaterState();
                 await SyncWater();
             }
         }
@@ -455,7 +474,17 @@
 
         if (water.Room > 0 && shownEnding is null)
         {
-            var eye = await module.InvokeAsync<double>("eyeHeight");
+            var viewEye = await module.InvokeAsync<double>("eyeHeight");
+            // kneeling or crouching in the water: the player simply stands up
+            if (viewEye < StandingEye - 0.2 && water.Room >= viewEye - 0.1 && currentViewpoint != "VP_Center")
+            {
+                await GoTo("VP_Center");
+                ShowDialog("Hier unten steht mir das Wasser bis zur Nase. Ich stehe lieber auf.");
+                await InvokeAsync(StateHasChanged);
+                return;
+            }
+            // drowning counts from the eyes when standing (higher on the toilet lid), not when bending down
+            var eye = Math.Max(viewEye, StandingEye);
             // warning: the last 30 cm below the eyes
             danger = Math.Clamp((water.Room - (eye - 0.3)) / 0.3, 0, 1);
             if (water.Room >= eye - 0.02)
@@ -528,6 +557,12 @@
 
     private Ending? shownEnding;
     private double danger;   // 0..1: water close to the eyes
+    private const double StandingEye = 1.6;    // eye height standing on the floor (VP_Center)
+    private const double BailMetres = 0.12;    // one "bail" action: half an hour of scooping with the mug
+    private const double DeepWater = 0.03;     // above this the floor is under water: no kneeling at the door gap
+
+    /// <summary>Mirrors the room water into the game state, so actions can depend on it.</summary>
+    private void SyncRoomWaterState() => game.Set("room_water", water.Room > DeepWater ? "deep" : "dry");
 
     private async Task ShowEndingLater()
     {
@@ -550,29 +585,42 @@
 
     private void Restart() => Nav.NavigateTo(Nav.Uri, forceLoad: true);
 
+    private const int DialogPageChars = 120;   // lines are packed into one page up to this length
+
+    /// <summary>Shows a text as click-through pages (split at its line breaks); it stays until clicked away.</summary>
     private void ShowDialog(string? text)
     {
         if (string.IsNullOrWhiteSpace(text) || shownEnding is not null) return;
-        dialogTimer?.Cancel();
-        dialogTimer = new CancellationTokenSource();
-        dialog = text;
-        dialogId++;
-        _ = HideDialogLater(text, dialogTimer.Token);
+        dialogPages.Clear();
+        foreach (var page in Paginate(text)) dialogPages.Enqueue(page);
+        NextDialogPage();
     }
 
-    private async Task HideDialogLater(string text, CancellationToken token)
+    private static IEnumerable<string> Paginate(string text)
     {
-        // Long enough to read comfortably; a click on the panel closes it earlier.
-        var ms = 2500 + 60 * text.Length;
-        try { await Task.Delay(ms, token); }
-        catch (TaskCanceledException) { return; }
-        dialog = null;
-        await InvokeAsync(StateHasChanged);
+        var page = "";
+        foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (page.Length > 0 && page.Length + 1 + line.Length > DialogPageChars)
+            {
+                yield return page;
+                page = "";
+            }
+            page = page.Length == 0 ? line : page + "\n" + line;
+        }
+        if (page.Length > 0) yield return page;
+    }
+
+    /// <summary>Click / Enter on the panel: next page, or close after the last one.</summary>
+    private void NextDialogPage()
+    {
+        dialog = dialogPages.TryDequeue(out var page) ? page : null;
+        dialogId++;
     }
 
     private void CloseDialog()
     {
-        dialogTimer?.Cancel();
+        dialogPages.Clear();
         dialog = null;
     }
 
@@ -617,6 +665,5 @@
         }
         lifetime.Cancel();
         selfRef?.Dispose();
-        dialogTimer?.Cancel();
     }
 }

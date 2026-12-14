@@ -4,11 +4,13 @@ Edit 013: the mirror falls - rigid body simulation, baked to keyframes, exported
 
 Replaces edit 012's static broken mirror (MirrorBroken_*, MirrorShard). The fall parts start exactly where
 the hanging mirror is (crooked, hinge state 'closed'):
-- MirrorFall_Plate: backing frame (chrome, like Mirror_Frame).
-- MirrorFall_Glass_NN: glass wedges around the impact point, glued to the plate with breakable fixed
-  constraints - they crack off where the mirror hits something.
-- MirrorFall_Chip_NN: small chips at the impact point, weaker glue, scatter on the floor.
-- MirrorShard: one long wedge, weakest glue - the shard to pick up.
+- MirrorFall_Plate: invisible carrier during the simulation only (deleted after the bake): the glass is glued
+  to it until the first hit, so the mirror falls as one pane.
+- MirrorFall_Pane: the intact glass, shown until the first hit.
+- MirrorFall_Glass_NNx: glass wedges around the impact point, each split in four (a-d); at the first hit every
+  glue breaks and all pieces fall on their own - nothing of the mirror stays in one piece.
+- MirrorFall_Chip_NN: small chips at the impact point.
+- MirrorShard: one long wedge - the shard to pick up.
 - Soap_Floor is reset to edit 012's static pose (the soap is not part of the fall: it was hardly ever hit).
 The mirror gets a kick in the first frames (kinematic, the plunger stick hitting its lower corner);
 everything else is gravity, friction and collisions against the room (sink, faucet, siphon, walls,
@@ -33,7 +35,7 @@ import common as C  # noqa: E402
 from mathutils import Matrix, Quaternion, Vector  # noqa: E402
 
 bpy = C.bpy
-SEED = int(C.ARGS[0]) if C.ARGS and C.ARGS[0].isdigit() else 3   # chosen: plate on the floor, plunger/coin zone clear
+SEED = int(C.ARGS[0]) if C.ARGS and C.ARGS[0].isdigit() else 11   # chosen: big shard on the floor by the south wall, coin clear
 DRY = "dry" in C.ARGS
 RENDER = "render" in C.ARGS   # with dry: workbench frames of the fall into blender/renders
 KICK_DEG = 4.0
@@ -156,14 +158,19 @@ def build_parts():
         chip = new_object(f"MirrorFall_Chip_{i:02d}", bm, glass_mat, hook)
         chip["interactable"] = "mirror"
         parts.append((chip, 0.02))
-        outer = [q0, p0, p1, q1]
-        c = sum(outer, Vector((0, 0))) / 4
-        outer = [p + (c - p).normalized() * 0.003 for p in outer]
-        bm = bmesh.new()
-        prism(bm, outer, -0.009, -0.006, hook)
-        o = new_object(f"MirrorFall_Glass_{i:02d}", bm, glass_mat, hook)
-        o["interactable"] = "mirror"
-        parts.append((o, rnd.uniform(0.05, 0.25)))
+        # the rest of the wedge in four (half as wide, half as long): shards about half the size
+        r0, r1 = (q0 + p0) / 2, (q1 + p1) / 2
+        qm = impact + ((q0 + q1) / 2 - impact).normalized() * chip_r
+        pm = (p0 + p1) / 2
+        rm = (qm + pm) / 2
+        for k, quad in enumerate(([q0, r0, rm, qm], [qm, rm, r1, q1], [r0, p0, pm, rm], [rm, pm, p1, r1])):
+            c = sum(quad, Vector((0, 0))) / 4
+            quad = [p + (c - p).normalized() * 0.003 for p in quad]
+            bm = bmesh.new()
+            prism(bm, quad, -0.009, -0.006, hook)
+            o = new_object(f"MirrorFall_Glass_{i:02d}{'abcd'[k]}", bm, glass_mat, hook)
+            o["interactable"] = "mirror"
+            parts.append((o, rnd.uniform(0.03, 0.15)))
     # intact glass for the fall until the first hit; it is swapped for the pieces in the impact frame
     bm = bmesh.new()
     prism(bm, [(-gw, z_lo), (gw, z_lo), (gw, z_hi), (-gw, z_hi)], -0.009, -0.006, hook)
@@ -324,20 +331,23 @@ def report(plate, parts, poses, last):
         loose += (rel1 - rel0).length > 0.03
     end = {o: poses[o][last - 1].translation for o in poses}
     C.log("seed", SEED, "loose parts", loose, "of", len(parts), "frames", last)
-    for n in ("MirrorFall_Plate", "MirrorShard"):
+    for n in ("MirrorShard",):
         t = end[n]
         C.log("  end", n, round(t.x, 3), round(t.y, 3), round(t.z, 3))
-    lo = min(t.z for t in end.values())
-    out = [n for n, t in end.items() if not (-0.01 < t.x < 1.31 and -0.01 < t.y < 1.31) or t.z < -0.01]
+    lo = min(t.z for n, t in end.items() if n != "MirrorFall_Plate")
+    out = [n for n, t in end.items() if n != "MirrorFall_Plate" and not (-0.01 < t.x < 1.31 and -0.01 < t.y < 1.31) or t.z < -0.01]
     C.log("  lowest z", round(lo, 4), "outside room:", out)
     # nothing may end up where the plunger stands / the coin lies (the plunger is still there if the
     # mirror fell first; the coin must stay reachable)
     blocked = []
     for n in end:
+        if n == "MirrorFall_Plate":
+            continue
         o = bpy.data.objects[n]
         pts = [poses[n][last - 1] @ Vector(c) for c in o.bound_box]
-        if (min(p.x for p in pts) < 1.27 and max(p.x for p in pts) > 1.11 and min(p.y for p in pts) < 0.17
-                and max(p.y for p in pts) > 0.01 and min(p.z for p in pts) < 0.12):
+        # the coin itself (1.19..1.214, 0.07..0.094) plus 1.5 cm: it must stay visible and clickable
+        if (min(p.x for p in pts) < 1.229 and max(p.x for p in pts) > 1.175 and min(p.y for p in pts) < 0.109
+                and max(p.y for p in pts) > 0.055 and min(p.z for p in pts) < 0.03):
             blocked.append(n)
     C.log("  in plunger/coin zone:", blocked)
 
@@ -457,12 +467,12 @@ def main():
     # pass 1: unbreakable glass -> frame of the first hit (faucet or sink)
     poses = bake(moving)
     hit = impact_frame(plate, poses)
-    # pass 2: identical up to the hit; the glue can only break from then on
+    # pass 2: identical up to the hit; then every glue breaks: the mirror shatters completely
     for e, threshold in glues:
         c = e.rigid_body_constraint
         c.breaking_threshold = UNBREAKABLE
         c.keyframe_insert("breaking_threshold", frame=hit - 1)
-        c.breaking_threshold = threshold
+        c.breaking_threshold = 0.0
         c.keyframe_insert("breaking_threshold", frame=hit)
     sc.rigidbody_world.point_cache.frame_end = SIM_FRAMES   # property touch -> cache reset
     bpy.context.view_layer.update()
@@ -504,8 +514,9 @@ def main():
     offset = poses[plate.name][0].inverted() @ pane.matrix_world
     poses[pane.name] = [m @ offset for m in poses[plate.name]]
     visible_from = {o.name: hit for o, _ in parts}
-    write_animation(moving + [pane], poses, last, visible_from, {pane.name: hit})
+    write_animation([o for o, _ in parts] + [pane], poses, last, visible_from, {pane.name: hit})
     pane.scale = (HIDDEN,) * 3
+    bpy.data.objects.remove(plate, do_unlink=True)   # the carrier is not part of the scene
     sc.frame_start, sc.frame_end = 1, last
     sc.frame_set(last)
     if DRY:

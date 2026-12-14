@@ -29,6 +29,14 @@
       "Der Drücker bewegt sich, aber der Riegel hält. Abgeschlossen.",
       "Klack. Klack. Nichts."
     ],
+    "door_handle@unlocked": [
+      "Die Falle geht auf, der Riegel ist offen. Trotzdem gibt die Tür nicht nach.",
+      "Klack. Diesmal klingt es anders. Offener."
+    ],
+    "square_spindle@wrapped": [
+      "Ein Vierkant im Haargummi-Pulli.",
+      "Hält besser, als es aussieht."
+    ],
     "square_spindle@knob_on": [
       "Der Drehknauf sitzt. Tropft noch ein bisschen.",
       "Der Riegel ist offen. Nur die Tür hat das noch nicht gemerkt."
@@ -122,7 +130,8 @@
     ],
 
     "trash_bin@open": ["Der Deckel steht offen. Riecht nach kaltem Kaffee."],
-    "trash_bin@closed": ["Der Mülleimer. Da drin klappert was.", "Der Deckel geht nur übers Pedal auf."],
+    "door@unlocked": ["Offen. Aber draußen klemmt was.", "Still da draußen. Und dunkel."],
+    "trash_bin@closed": ["Der Mülleimer. Da drin klappert was.", "Ein Treteimer aus dem billigsten Plastik, das es gibt."],
     "faucet@on": ["Das Wasser läuft. Kalt."],
     "plunger@loosening": ["Er sitzt schon etwas lockerer."],
     "toilet_lid@broken": ["Der Deckel liegt in Stücken in der Schüssel.\nDarauf steige ich nicht mehr."],
@@ -134,6 +143,7 @@
     "toilet_paper@taken": ["Da hing mal Klopapier."],
     "paper_holder@ripped": ["Der Halter liegt am Boden. Zwei Löcher in der Wand.\nDas fällt bestimmt keinem auf."],
     "paper_holder_fallen": ["Der Halter liegt am Boden. Die Arme sind aus Vierkantrohr."],
+    "brick_wall": ["Alte rote Backsteine. Älter als das ganze Büro.", "Kein Ausweg. Nur Ziegel."],
     "soap_wall": ["Die Seife steckt halb in der Wand. Wie ein Wurfpfeil.\nIch glaube, die bleibt jetzt da.",
                   "Hier wäscht sich jetzt erst recht niemand mehr die Hände."],
     "tile_cracks": ["Gesprungen. Da ist die Seife eingeschlagen.", "Noch eine. Die Seife war gründlich."],

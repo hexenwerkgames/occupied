@@ -88,9 +88,11 @@ export interface VisualDto {
   watch?: number[];  // animated only: the camera turns to this point (Blender coordinates)
   yank?: string[];   // nodes are ripped upwards, then hidden (instant: just hidden)
   tug?: string[];    // nodes jerk up a little and settle back (animated only)
+  tug_scale?: number; // tug strength, 1 = default (e.g. 0.1: something stuck that barely gives)
   plunge?: string[]; // nodes are shown, pumped up and down, pulled out and hidden again (animated only)
   carry?: string[];  // nodes lifted out together with the plunge, then hidden
   lamp?: number[];   // damaged ceiling lamp: [level 0..1, r, g, b, shift_m] - dim, tinted, light from one end
+  corridor?: number; // corridor light behind the door, 0..1 (fades; instant when not animated)
   stagger?: number;  // animated only: the player nearly falls over (strength, 1 = full)
   delay?: number;    // animated only: seconds before this visual starts (e.g. until something hits)
 }
@@ -100,6 +102,7 @@ interface Motion {
   base: Vector3;
   kind: "yank" | "tug" | "plunge" | "carry";
   t: number;
+  scale: number;
 }
 
 export interface PickDto {
@@ -165,6 +168,7 @@ const FILL_INTENSITY = 0.25;
 const ENV_INTENSITY = 0.8;
 const CHROME_ENV_BOOST = 2.2; // per-material multiplier on top of ENV_INTENSITY
 const CORRIDOR_LIGHT_INTENSITY = 3.0;
+const CORRIDOR_FLOOR_COLOR = new Color3(0.45, 0.38, 0.27);
 
 // sRGB colors for the procedural tile textures
 const WALL_TILE = "#ecede8";
@@ -301,6 +305,10 @@ class ToiletViewer {
   private lamp = { level: 1, target: 1, color: new Color3(1, 1, 1), shift: 0 };
   private ceilingBase = new Vector3();
   private lampEmissive = 1;
+  // corridor behind the door: light + glowing floor, seen through the gap; goes out when everyone has left
+  private corridor = { level: 1, target: 1 };
+  private corridorLight!: PointLight;
+  private corridorFloorMat!: StandardMaterial;
   private lightOn = true;
   private offByTimer = false;
   private motionSensor = true;
@@ -521,10 +529,15 @@ class ToiletViewer {
     const byName = (name: string) => name.endsWith("*")
       ? this.scene.getNodes().filter((n) => n.name.startsWith(name.slice(0, -1)))
       : this.scene.getNodes().filter((n) => n.name === name);
-    for (const name of v.hide ?? []) for (const n of byName(name)) n.setEnabled(false);
+    // show first, then hide: hide wins (a wildcard show can carry exceptions)
     for (const name of v.show ?? []) for (const n of byName(name)) n.setEnabled(true);
+    for (const name of v.hide ?? []) for (const n of byName(name)) n.setEnabled(false);
     for (const [names, open] of [[v.open, true], [v.close, false]] as const) {
       for (const name of names ?? []) for (const n of byName(name)) this.setHinge(n, open, animate);
+    }
+    if (typeof v.corridor === "number") {
+      this.corridor.target = v.corridor;
+      if (!animate) this.corridor.level = v.corridor;
     }
     if (v.lamp) {
       const [level, r, g, b, shift] = v.lamp;
@@ -544,7 +557,8 @@ class ToiletViewer {
         const base = this.motions.find((m) => m.node === n)?.base ?? n.position.clone();
         this.motions = this.motions.filter((m) => m.node !== n);
         if (kind === "carry") n.setEnabled(true);
-        this.motions.push({ node: n, base, kind, t: 0 });
+        const scale = kind === "tug" && typeof v.tug_scale === "number" ? v.tug_scale : 1;
+        this.motions.push({ node: n, base, kind, t: 0, scale });
       }
     }
     for (const name of v.play ?? []) {
@@ -633,7 +647,7 @@ class ToiletViewer {
       if (m.kind === "yank") {
         dy = YANK_HEIGHT * (1 - Math.pow(1 - Math.min(1, m.t / YANK_SECONDS), 3));
       } else if (m.kind === "tug") {
-        dy = m.t < TUG_SECONDS ? TUG_HEIGHT * Math.sin((Math.PI * m.t) / TUG_SECONDS) : 0;
+        dy = m.t < TUG_SECONDS ? m.scale * TUG_HEIGHT * Math.sin((Math.PI * m.t) / TUG_SECONDS) : 0;
       } else if (m.kind === "plunge") {
         // quick push down, slower suck back up; then out of the bowl
         dy = m.t < PLUNGE_PUSHES ? -PLUNGE_DEPTH * Math.pow(Math.sin((Math.PI * (m.t % PLUNGE_STROKE)) / PLUNGE_STROKE), 2)
@@ -803,6 +817,7 @@ class ToiletViewer {
     corridor.diffuse = new Color3(1.0, 0.86, 0.65);
     corridor.specular = new Color3(0.4, 0.35, 0.3);
     corridor.intensity = CORRIDOR_LIGHT_INTENSITY;
+    this.corridorLight = corridor;
     const cg = new ShadowGenerator(512, corridor);
     cg.bias = 0.002;
     cg.darkness = 0;
@@ -819,7 +834,8 @@ class ToiletViewer {
     corridorFloor.position.set((c0.x + c1.x) / 2, c0.y, (c0.z + c1.z) / 2);
     const cm = new StandardMaterial("M_CorridorFloor", s);
     cm.disableLighting = true;
-    cm.emissiveColor = new Color3(0.45, 0.38, 0.27);
+    cm.emissiveColor = CORRIDOR_FLOOR_COLOR.clone();
+    this.corridorFloorMat = cm;
     corridorFloor.material = cm;
     corridorFloor.isPickable = false;
 
@@ -1162,6 +1178,11 @@ class ToiletViewer {
     }
 
     this.lamp.level += (this.lamp.target - this.lamp.level) * Math.min(1, dt * 1.5);
+    // steady fade, no flicker (user feedback)
+    this.corridor.level += (this.corridor.target - this.corridor.level) * Math.min(1, dt * 2.5);
+    this.corridorLight.intensity = CORRIDOR_LIGHT_INTENSITY * this.corridor.level;
+    this.corridorLight.setEnabled(this.corridor.level > 0.002);
+    this.corridorFloorMat.emissiveColor = CORRIDOR_FLOOR_COLOR.scale(this.corridor.level);
     const level = this.lightLevel();
     const damaged = this.lamp.target < 1;
     this.ceilingLight.intensity = CEILING_LIGHT_INTENSITY * level;

@@ -40,6 +40,9 @@ public sealed class WaterSim
     /// <summary>Puddle from either source, for "the floor is swimming" (0..1).</summary>
     public double Floor => Math.Max(FloorSink, FloorToilet);
 
+    /// <summary>Scooping water out of the room (into the toilet): lowers the room level.</summary>
+    public void Bail(double metres) => Room = Math.Max(0, Room - metres);
+
     public void Step(double dt, WaterInput w)
     {
         StepSink(dt, w);

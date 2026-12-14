@@ -1,7 +1,8 @@
 """
 Edit 024: the toilet lid gives way under the player's weight (after fishing the note out of the vent the
-player hurries down, then it cracks). Star cracks from where the foot stood: the wedges tip into the bowl
-opening and come to rest on the seat ring / in the bowl; a strip at the hinge stays.
+player hurries down, then it cracks). Star cracks from where the foot stood; the push of the jump throws the
+pieces outwards, they tip over the seat edge and land on the floor around the toilet - the bowl stays free
+(the plunger still has to fit in). A short stump stays at the hinge.
 - LidBreak_Back (initially_hidden, static): the strip at the hinge.
 - LidBreak_Wedge_N (initially_hidden): rigid body pieces, baked to NLA track 'LidBreak'.
 Toilet_Lid itself is unchanged (the runtime hides it when the lid is broken; it must be closed then).
@@ -24,13 +25,18 @@ bpy = C.bpy
 from mathutils import Quaternion, Vector  # noqa: E402
 
 DRY = "dry" in C.ARGS
+SEED = int(C.ARGS[0]) if C.ARGS and C.ARGS[0].isdigit() else 26
 TRACK = "LidBreak"
 PREFIX = "LidBreak_"
 FRAMES = 72
 FOOT = Vector((0.655, 0.80))
-BACK_Y = 0.995
-WEDGES = 5
-rnd = random.Random(24)
+BACK_Y = 1.0
+WEDGES = 4
+THROW = 0.07          # m outwards during the kinematic kick (frames 1-3): ~0.6 m/s
+LIFT = 0.03
+TILT_DEG = 14         # outer edge down
+rnd = random.Random(SEED)
+BOWL = (Vector((0.65, 0.82)), 0.16, 0.21)   # opening ellipse: centre, half axes x / y
 
 COLLIDERS = {"Toilet_Seat": "MESH", "Toilet_Bowl": "MESH", "Toilet_Hinge": "BOX", "PreWall": "BOX", "Floor": "BOX"}
 
@@ -104,12 +110,15 @@ def main():
         w.location.z += 0.004
         R.add_body(w, coll, "ACTIVE", "CONVEX_HULL", mass=0.25, cl=(i + 1,), friction=0.55, bounce=0.15,
                    margin=0.0008)
-    # the foot pushed the middle down: a little downward speed at the start, gravity does the rest
+    # the jump pushes the pieces apart: each one is thrown outwards, outer edge first
     for w in wedges:
         c = w.matrix_world.translation
-        d = (c.to_2d() - FOOT).normalized()
-        edge = seat_edge(d)
-        R.kick([w], Vector((edge.x, edge.y, 0.429)), Quaternion((-d.y, d.x, 0), math.radians(-4)), Vector((0, 0, 0)))
+        d = c.to_2d() - FOOT
+        if d.y > 0:          # the tank is behind: the back pieces go sideways
+            d.y *= 0.2
+        d.normalize()
+        R.kick([w], c, Quaternion((-d.y, d.x, 0), math.radians(TILT_DEG)),
+               Vector((d.x * THROW, d.y * THROW, LIFT)))
     poses = R.bake(wedges, FRAMES)
     if DRY:
         for w in wedges[:2]:
@@ -119,7 +128,14 @@ def main():
     last = R.settle_frame(poses, FRAMES)
     for w in wedges:
         R.log_pose(w.name, poses[w.name][last - 1])
-    C.log("frames", last, "=", round(last / fps, 2), "s")
+    in_bowl = []
+    for w in wedges:
+        t = poses[w.name][last - 1].translation
+        q = (t.to_2d() - BOWL[0])
+        if (q.x / BOWL[1]) ** 2 + (q.y / BOWL[2]) ** 2 < 1 and t.z < 0.45:
+            in_bowl.append(w.name)
+    C.log("seed", SEED, "frames", last, "=", round(last / fps, 2), "s; in the bowl:", in_bowl,
+          "on the floor:", sum(poses[w.name][last - 1].translation.z < 0.05 for w in wedges), "of", len(wedges))
 
     R.remove_world(wedges, coll, cons)
     for o in statics:

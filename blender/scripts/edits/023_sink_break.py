@@ -35,6 +35,10 @@ CERAMIC_DENSITY = 2300.0
 SHARD_LIFT = 0.003
 GLUE = 1.2              # breaking impulse between fragments (tuned: survive the tip, tear on the floor)
 rnd = random.Random(23)
+SEED = int(C.ARGS[0]) if C.ARGS and C.ARGS[0].isdigit() else 27   # chosen: nothing at the brush, nothing hanging
+kick_rnd = random.Random(SEED)       # only the snap varies with the seed, the cut stays the same
+# brush + holder column: nothing may come to rest on it or lean against it (the brush can be taken)
+BRUSH_XY, BRUSH_R, BRUSH_TOP = Vector((1.18, 1.0)), 0.06, 0.76
 
 # break line across the basin (x from the front edge to the wall), the piece is north of it
 BREAK_FROM, BREAK_TO = (0.93, 0.50), (1.32, 0.455)
@@ -101,7 +105,9 @@ def basin_shards():
         if m.to_scale().x < 0.01:
             continue
         t = m.translation
-        if 0.94 < t.x < 1.31 and 0.19 < t.y < 0.66 and 0.69 < t.z < 0.95:
+        # lowest point decides: a plate leaning in the basin has its centre far above the rim
+        low = min((m @ v.co).z for v in o.data.vertices)
+        if 0.94 < t.x < 1.31 and 0.19 < t.y < 0.66 and 0.69 < low < 0.95:
             out.append((o, m))
     return out
 
@@ -183,6 +189,10 @@ def main():
         statics.append(o)
     R.add_body(broken, coll, "PASSIVE", "MESH", friction=0.6, bounce=0.1)
     statics.append(broken)
+    bpy.ops.mesh.primitive_cylinder_add(radius=BRUSH_R, depth=BRUSH_TOP, location=(BRUSH_XY.x, BRUSH_XY.y, BRUSH_TOP / 2))
+    keep_out = bpy.context.active_object
+    keep_out.name = "CUT_BrushKeepOut"
+    R.add_body(keep_out, coll, "PASSIVE", "CONVEX_HULL", friction=0.2, bounce=0.2)
     for f in frags:
         R.add_body(f, coll, "ACTIVE", "CONVEX_HULL", mass=mass_of(f), friction=0.55, bounce=0.12, margin=0.001)
     for o, _ in shards:
@@ -194,7 +204,9 @@ def main():
             R.glue(frags[i], frags[j], GLUE * rnd.uniform(0.8, 1.2), cons)
     # snap: the piece tips about the break line, its free edge going down
     pivot = Vector(((BREAK_FROM[0] + BREAK_TO[0]) / 2, (BREAK_FROM[1] + BREAK_TO[1]) / 2, 0.80))
-    R.kick(frags, pivot, Quaternion((1, 0, 0), math.radians(-7)), Vector((0, 0.002, -0.006)))
+    R.kick(frags, pivot, Quaternion((1, 0, 0), math.radians(-kick_rnd.uniform(5, 10))) @
+           Quaternion((0, 0, 1), math.radians(kick_rnd.uniform(-6, 6))),
+           Vector((kick_rnd.uniform(-0.004, 0.004), 0.002, -0.006)))
 
     bodies = frags + [o for o, _ in shards]
     poses = R.bake(bodies, FRAMES)
@@ -214,7 +226,19 @@ def main():
     C.log("frames", last, "floor hit frame", hit, "=", round((hit - 1) / fps, 2), "s; max fragment separation",
           round(sep, 3))
 
+    # nothing may rest near the brush column, and nothing may hang in the air outside the basin
+    bad = []
+    for o in bodies:
+        m = poses[o.name][last - 1]
+        pts = [m @ v.co for v in o.data.vertices]
+        c = sum(pts, Vector()) / len(pts)
+        near = min((Vector((p.x, p.y)) - BRUSH_XY).length for p in pts) < BRUSH_R + 0.02
+        in_basin = 0.94 < c.x < 1.31 and 0.19 < c.y < 0.52 and c.z > 0.6
+        if near or (min(p.z for p in pts) > 0.03 and not in_basin):
+            bad.append(o.name)
+    C.log("seed", SEED, "at the brush / hanging:", bad)
     R.remove_world(frags, coll, cons)
+    bpy.data.objects.remove(keep_out, do_unlink=True)
     for o in statics:
         assert o.rigid_body is None, o.name
     for f in frags:

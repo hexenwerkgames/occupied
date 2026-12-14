@@ -26,9 +26,11 @@ public sealed record VisualSpec(
     [property: JsonPropertyName("watch")] double[]? Watch = null,
     [property: JsonPropertyName("yank")] string[]? Yank = null,
     [property: JsonPropertyName("tug")] string[]? Tug = null,
+    [property: JsonPropertyName("tug_scale")] double? TugScale = null,
     [property: JsonPropertyName("plunge")] string[]? Plunge = null,
     [property: JsonPropertyName("carry")] string[]? Carry = null,
     [property: JsonPropertyName("lamp")] double[]? Lamp = null,
+    [property: JsonPropertyName("corridor")] double? Corridor = null,
     [property: JsonPropertyName("stagger")] double? Stagger = null,
     [property: JsonPropertyName("delay")] double? Delay = null);
 
@@ -81,6 +83,14 @@ public sealed class GameState(IReadOnlyDictionary<string, string> initial)
     public string? Get(string id) => states.GetValueOrDefault(id);
 
     public bool Has(string item) => inventory.Contains(item);
+
+    /// <summary>Sets a state from code (e.g. the water level); true if it changed.</summary>
+    public bool Set(string id, string value)
+    {
+        if (Get(id) == value) return false;
+        states[id] = value;
+        return true;
+    }
 
     /// <summary>"value" = state equals value, "!value" = state differs.</summary>
     public bool Matches(string id, string condition) =>

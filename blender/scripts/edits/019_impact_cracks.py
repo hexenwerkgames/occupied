@@ -79,8 +79,8 @@ def mirror_parts():
 def find_contacts(sink_bvh):
     """All contacts (frame, point, normal, part) with the sink and of the plate with the floor."""
     sc = bpy.context.scene
-    plate = C.obj("MirrorFall_Plate")
-    sink_hits, floor_hits = [], []
+    plate = bpy.data.objects.get("MirrorFall_Plate")   # gone since 013 shatters the whole mirror
+    sink_hits, floor_hits, debris_hits = [], [], []
     for f in range(sc.frame_start, sc.frame_end + 1):
         sc.frame_set(f)
         for o in mirror_parts():
@@ -92,10 +92,11 @@ def find_contacts(sink_bvh):
                 hit = sink_bvh.find_nearest(p)
                 if hit[0] is not None and hit[3] < CONTACT:
                     sink_hits.append((f, hit[0].copy(), hit[1].copy(), o.name))
-                if o == plate and p.z < 0.003 and 0.02 < p.x < 1.28 and 0.02 < p.y < 1.28:
-                    floor_hits.append((f, Vector((p.x, p.y, 0.0)), Vector((0, 0, 1)), o.name))
+                if p.z < 0.003 and 0.02 < p.x < 1.28 and 0.02 < p.y < 1.28:
+                    (floor_hits if o == plate else debris_hits).append((f, Vector((p.x, p.y, 0.0)), Vector((0, 0, 1)), o.name))
     sc.frame_set(sc.frame_end)
-    return sink_hits, floor_hits
+    # the plate may end leaning in the basin: then the first glass piece that hits the floor cracks it
+    return sink_hits, floor_hits or debris_hits
 
 
 def visible_contact(hits, clearance, prefer=None):

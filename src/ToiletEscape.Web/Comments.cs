@@ -38,6 +38,9 @@ public sealed class CommentBook
     /// <summary>Comment for 'Ansehen': the first_click comment once, if any; then the click
     /// variants, cycling on repeated clicks. A key "interactable@state" (e.g. "trash_bin@open")
     /// takes precedence while the object is in that state.</summary>
+    /// <summary>True if there are click comments for exactly this interactable.</summary>
+    public bool Has(string interactable) => click.ContainsKey(interactable) || firstClick.ContainsKey(interactable);
+
     public string? OnClick(string interactable, string? state = null)
     {
         if (Once("first_click:" + interactable, firstClick.GetValueOrDefault(interactable)) is { } first) return first;

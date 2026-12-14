@@ -235,6 +235,11 @@ html, body {
     animation: dialog-in 0.25s ease-out;
 }
 
+.dialog-more {
+    margin-left: 0.4em;
+    opacity: 0.6;
+}
+
 @keyframes dialog-in {
     from { opacity: 0; transform: translate(-50%, 6px); }
     to   { opacity: 1; transform: translate(-50%, 0); }
@@ -396,14 +401,16 @@ html, body {
 
 /* --- inventory: bottom left, next to nothing the player needs to see ----- */
 
+/* 4 per row; wrap-reverse keeps the first row at the bottom, new rows stack upwards,
+   so collected items never move */
 .hud-inventory {
     left: calc(16px + env(safe-area-inset-left));
     bottom: calc(16px + env(safe-area-inset-bottom));
     display: flex;
+    flex-wrap: wrap-reverse;
+    align-content: flex-start;
     gap: 6px;
-    max-width: calc(50vw - 130px);
-    overflow-x: auto;
-    padding-bottom: 2px;
+    width: calc(4 * 64px + 3 * 6px);
 }
 
 .slot {
