@@ -1,0 +1,22 @@
+{
+  "loading": "Chargement de la scène …",
+  "load_error": "Impossible de charger la scène :",
+  "pad.up": "Regarder en haut (W / ↑)",
+  "pad.left": "Tourner à gauche (A / ←)",
+  "pad.center": "Regarder droit devant (Espace)",
+  "pad.right": "Tourner à droite (D / →)",
+  "pad.down": "Regarder en bas (S / ↓)",
+  "back": "Retour",
+  "close": "Fermer",
+  "settings.button": "Paramètres (Échap)",
+  "settings.title": "Pause",
+  "settings.resume": "Reprendre",
+  "settings.restart": "Recommencer",
+  "settings.restart_confirm": "Vraiment recommencer ? Tout repart de zéro.",
+  "settings.restart_yes": "Oui, recommencer",
+  "settings.language": "Langue",
+  "settings.volume": "Volume",
+  "settings.ambient": "Ambiance",
+  "settings.sfx": "Effets",
+  "page_title": "Occupé"
+}

@@ -1,0 +1,22 @@
+{
+  "loading": "Lade Szene …",
+  "load_error": "Szene konnte nicht geladen werden:",
+  "pad.up": "Nach oben schauen (W / ↑)",
+  "pad.left": "Nach links drehen (A / ←)",
+  "pad.center": "Geradeaus schauen (Leertaste)",
+  "pad.right": "Nach rechts drehen (D / →)",
+  "pad.down": "Nach unten schauen (S / ↓)",
+  "back": "Zurück",
+  "close": "Schließen",
+  "settings.button": "Einstellungen (Esc)",
+  "settings.title": "Pause",
+  "settings.resume": "Weiterspielen",
+  "settings.restart": "Neu starten",
+  "settings.restart_confirm": "Wirklich neu starten? Alles beginnt von vorn.",
+  "settings.restart_yes": "Ja, neu starten",
+  "settings.language": "Sprache",
+  "settings.volume": "Lautstärke",
+  "settings.ambient": "Umgebung",
+  "settings.sfx": "Effekte",
+  "page_title": "Besetzt"
+}

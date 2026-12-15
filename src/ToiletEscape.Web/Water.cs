@@ -28,6 +28,13 @@ public sealed class WaterSim
     private const double ToiletFillPerSecond = 0.04;   // jammed flush, clogged: brim-full after ~12 s
     private const double ToiletSinkPerSecond = 0.01;   // clogged: seeps away very slowly
     private const double ToiletDrainPerSecond = 0.15;
+    public const double ToiletBrim = 0.8;           // from here a flush spills over (a clogged flush leaves 0.92, seeps ~12 s back below)
+    private const double FlushSurge = 0.92;         // clogged flush: up to just under the rim
+    private const double FlushSpill = 0.12;         // brim-full flush: this much puddle in front of the toilet
+    private const double FlushEmptied = 0.004;      // free flush: sucked down to a film ...
+    private const double FlushRefillDelay = 1.6;    // ... stays down while the cistern runs ...
+    private const double ToiletRefillPerSecond = 0.012;   // ... then the bowl refills (~2.5 s)
+    private double refillDelay;
 
     public double Sink { get; private set; }
     public double Toilet { get; private set; } = ToiletClogged;
@@ -39,6 +46,29 @@ public sealed class WaterSim
 
     /// <summary>Puddle from either source, for "the floor is swimming" (0..1).</summary>
     public double Floor => Math.Max(FloorSink, FloorToilet);
+
+    /// <summary>
+    /// One flush. Free drain: the bowl is sucked down and refills. Clogged: the cistern water has nowhere to
+    /// go and lifts the level to just under the rim (then it seeps away slowly); if the bowl was already
+    /// brim-full it spills over onto the floor. Returns true when it spilled.
+    /// </summary>
+    public bool Flush(bool clogged)
+    {
+        if (!clogged)
+        {
+            Toilet = FlushEmptied;
+            refillDelay = FlushRefillDelay;
+            return false;
+        }
+        if (Toilet >= ToiletBrim)
+        {
+            Toilet = 1;
+            FloorToilet = Math.Min(1, FloorToilet + FlushSpill);
+            return true;
+        }
+        Toilet = Math.Max(Toilet, FlushSurge);
+        return false;
+    }
 
     /// <summary>Scooping water out of the room (into the toilet): lowers the room level.</summary>
     public void Bail(double metres) => Room = Math.Max(0, Room - metres);
@@ -103,6 +133,14 @@ public sealed class WaterSim
             Toilet = Toilet > ToiletClogged
                 ? Math.Max(ToiletClogged, Toilet - ToiletSinkPerSecond * dt)
                 : Math.Min(ToiletClogged, Toilet + ToiletDrainPerSecond * dt);   // re-clogged: back up to the paper
+        }
+        else if (refillDelay > 0)
+        {
+            refillDelay -= dt;   // just flushed: the bowl stays empty while the cistern runs
+        }
+        else if (Toilet < ToiletFree)
+        {
+            Toilet = Math.Min(ToiletFree, Toilet + ToiletRefillPerSecond * dt);
         }
         else
         {

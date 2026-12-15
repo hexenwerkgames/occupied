@@ -97,18 +97,22 @@
       "Eine gefederte Stange. Die kann man rausziehen."
     ],
     "toilet_paper": [
-      "Die Rolle klemmt.",
-      "Noch halb voll. Immerhin."
+      "Falsch rum aufgehängt. Das Papier hängt hinten an der Wand runter.\nWer macht so was? Und vor allem: Warum?",
+      "Ich könnte sie umdrehen. Aber das ist nicht meine Aufgabe.\nDas ist die Aufgabe von dem, der sie so aufgehängt hat. Mit Absicht, vermutlich."
     ],
     "trash_bin": [
       "Der Mülleimer. Da drin klappert was.",
       "Den Deckel krieg ich so nicht auf."
     ],
     "trash_lid": [
-      "Der Deckel ist zu. Der geht nur übers Pedal auf."
+      "Der Deckel ist zu. Eigentlich geht der übers Pedal auf."
     ],
     "trash_pedal": [
       "Ein Tretpedal. Klemmt ein bisschen."
+    ],
+    "trash_pedal_broken": [
+      "Das Pedal. Ohne Eimer dran ist es nur noch ein Stück Plastik.",
+      "Mitnehmen? Nein. Kaputtes Zeug hab ich schon genug in der Tasche."
     ],
     "toilet_brush": [
       "Die Klobürste. Die fass ich nur im Notfall an.",
@@ -141,14 +145,14 @@
     "mirror@broken": ["Sieben Jahre Pech. Mindestens.", "Überall Scherben. Vorsicht beim Hinknien."],
     "mirror_shard": ["Eine lange Scherbe. Scharfkantig."],
     "toilet_paper@taken": ["Da hing mal Klopapier."],
-    "paper_holder@ripped": ["Der Halter liegt zerbrochen am Boden. Zwei Löcher in der Wand.\nDas fällt bestimmt keinem auf."],
+    "paper_holder@ripped": ["Mittendurch gebrochen. Die eine Hälfte liegt am Boden, die andere steckt noch in der Wand.\nDas fällt bestimmt keinem auf."],
     "paper_holder_fallen": ["Ein Stück vom Halter, L-förmig. Der Arm ist noch heil. Vierkantrohr."],
-    "paper_holder_rest": ["Die andere Hälfte vom Halter. Der Arm ist plattgedrückt.\nDamit dreht man nichts mehr."],
+    "paper_holder_rest": ["Die andere Hälfte vom Halter. Sitzt bombenfest in der Wand.\nNatürlich. Ausgerechnet die Dübel halten."],
     "brick_wall": ["Alte rote Backsteine. Älter als das ganze Büro.", "Kein Ausweg. Nur Ziegel."],
     "soap_wall": ["Die Seife steckt halb in der Wand. Wie ein Wurfpfeil.\nIch glaube, die bleibt jetzt da.",
                   "Hier wäscht sich jetzt erst recht niemand mehr die Hände."],
     "tile_cracks": ["Gesprungen. Da ist die Seife eingeschlagen.", "Noch eine. Die Seife war gründlich."],
-    "wall_holes": ["Zwei Dübellöcher. Das fällt bestimmt keinem auf."],
+    "wall_holes": ["Ein Dübelloch. Das fällt bestimmt keinem auf."],
     "vent_grille@open": ["Ein schwarzes Loch in der Decke. Ganz hinten glänzt was.\nUnd von irgendwo kommen Stimmen."],
     "door_knob": ["Da unten im Wasser glänzt was Rundes.\nIst das … ein Drehknauf?"],
     "door_knob@taken": ["Nichts mehr da."],

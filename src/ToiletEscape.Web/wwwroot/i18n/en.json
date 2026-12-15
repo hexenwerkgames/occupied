@@ -1,0 +1,22 @@
+{
+  "loading": "Loading scene …",
+  "load_error": "The scene could not be loaded:",
+  "pad.up": "Look up (W / ↑)",
+  "pad.left": "Turn left (A / ←)",
+  "pad.center": "Look straight ahead (Space)",
+  "pad.right": "Turn right (D / →)",
+  "pad.down": "Look down (S / ↓)",
+  "back": "Back",
+  "close": "Close",
+  "settings.button": "Settings (Esc)",
+  "settings.title": "Paused",
+  "settings.resume": "Resume",
+  "settings.restart": "Restart",
+  "settings.restart_confirm": "Really restart? Everything starts over.",
+  "settings.restart_yes": "Yes, restart",
+  "settings.language": "Language",
+  "settings.volume": "Volume",
+  "settings.ambient": "Ambience",
+  "settings.sfx": "Effects",
+  "page_title": "Occupied"
+}

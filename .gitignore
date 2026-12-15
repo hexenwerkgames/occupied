@@ -21,3 +21,6 @@ blender/export/
 # OS
 Thumbs.db
 .DS_Store
+
+# Release / itch.io builds (src/ToiletEscape.Web/tools/build_itch.py)
+build/

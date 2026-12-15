@@ -344,7 +344,9 @@ def reflection_strip(cam, objs):
 
 ITEMS = {
     "coin":          dict(build=lambda: [from_scene("Coin_50ct")], rot=(38, -12, 0), elev=30),   # face towards the camera, not mirroring the key light
-    "soap":          dict(build=lambda: [from_scene("Soap")], rot=(0, 0, 28)),
+    # flat, turned diagonally (the scene soap is already turned -30 deg, edit 032) and tipped up a little:
+    # top face and rounded edges read as a bar of soap
+    "soap":          dict(build=lambda: [from_scene("Soap")], flat=True, rot=(-12, 8, 70), elev=42),
     "wood_splinter": dict(build=wood_splinter, long="start"),
     "toilet_brush":  dict(build=lambda: [from_scene("Brush_Handle"), from_scene("Brush_Knob"),
                                          from_scene("Brush_Head")], long="ICON_Brush_Head"),
@@ -552,4 +554,5 @@ def main():
         save_icon_blend(cam)
 
 
-main()
+if __name__ == "__main__":   # importable: edits reuse the procedural item models
+    main()

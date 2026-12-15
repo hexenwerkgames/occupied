@@ -1,0 +1,87 @@
+@* Pause / settings (gear top right or Esc): language, volume (ambience incl. corridor radio; effects incl. UI),
+   resume, restart (asks once). Volumes live in the audio engine (browser storage). *@
+@inject LanguageService L
+
+<div class="settings-backdrop" @onclick="OnClose">
+    <div class="settings" role="dialog" aria-modal="true" aria-labelledby="settings-title" @onclick:stopPropagation="true">
+        <button class="menu-close" aria-label="@L.T("close")" title="@L.T("close")" @onclick="OnClose"><span class="menu-close-x">✕</span></button>
+        <h2 id="settings-title">@L.T("settings.title")</h2>
+
+        <section>
+            <h3>@L.T("settings.language")</h3>
+            <div class="lang-switch" role="group" aria-label="Sprache / Language / Langue">
+                @foreach (var (lc, name) in LanguageService.Supported)
+                {
+                    <button class="@(L.Current == lc ? "active" : "")" aria-pressed="@(L.Current == lc)" lang="@lc"
+                            @onclick="() => SetLanguage(lc)">@name</button>
+                }
+            </div>
+        </section>
+
+        <section>
+            <h3>@L.T("settings.volume")</h3>
+            <label class="volume-row">
+                <span>@L.T("settings.ambient")</span>
+                <input type="range" min="0" max="100" step="5" value="@ambient" style="--v:@(ambient)%"
+                       aria-label="@L.T("settings.ambient")" @oninput="e => SetVolume(e, ambientBus: true)" />
+            </label>
+            <label class="volume-row">
+                <span>@L.T("settings.sfx")</span>
+                <input type="range" min="0" max="100" step="5" value="@sfx" style="--v:@(sfx)%"
+                       aria-label="@L.T("settings.sfx")" @oninput="e => SetVolume(e, ambientBus: false)" @onchange="PreviewSfx" />
+            </label>
+        </section>
+
+        <nav class="settings-actions">
+            @if (!confirmRestart)
+            {
+                <button class="settings-btn primary" @onclick="OnClose" autofocus>@L.T("settings.resume")</button>
+                <button class="settings-btn" @onclick="() => confirmRestart = true">@L.T("settings.restart")</button>
+            }
+            else
+            {
+                <p class="settings-confirm">@L.T("settings.restart_confirm")</p>
+                <button class="settings-btn" @onclick="() => confirmRestart = false">@L.T("settings.resume")</button>
+                <button class="settings-btn danger" @onclick="OnRestart">@L.T("settings.restart_yes")</button>
+            }
+        </nav>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IJSObjectReference? Module { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback OnRestart { get; set; }
+
+    private int ambient = 70, sfx = 80;
+    private bool confirmRestart;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            if (Module is null) return;
+            var v = await Module.InvokeAsync<Dictionary<string, double>>("getVolumes");
+            ambient = (int)Math.Round(v.GetValueOrDefault("ambient", 0.7) * 100);
+            sfx = (int)Math.Round(v.GetValueOrDefault("sfx", 0.8) * 100);
+        }
+        catch { /* audio is optional */ }
+    }
+
+    private async Task SetLanguage(string code) => await L.SetAsync(code);
+
+    private async Task SetVolume(ChangeEventArgs e, bool ambientBus)
+    {
+        if (!int.TryParse(e.Value?.ToString(), out var v)) return;
+        if (ambientBus) ambient = v; else sfx = v;
+        try { if (Module is not null) await Module.InvokeVoidAsync("setVolume", ambientBus ? "ambient" : "sfx", v / 100.0); }
+        catch { /* audio is optional */ }
+    }
+
+    // one sample at the new volume once the slider is let go, not a click on every step
+    private async Task PreviewSfx()
+    {
+        try { if (Module is not null) await Module.InvokeVoidAsync("sfx", "ui_click", 1.0); }
+        catch { /* audio is optional */ }
+    }
+}

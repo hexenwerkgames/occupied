@@ -1,21 +1,23 @@
 ﻿@page "/"
+@page "/index.html"
 @implements IAsyncDisposable
 @inject IJSRuntime JS
 @inject HttpClient Http
 @inject NavigationManager Nav
+@inject LanguageService L
 
-<PageTitle>Besetzt – Raum-Viewer</PageTitle>
+<PageTitle>@L.T("page_title")</PageTitle>
 
 <div class="viewer">
     <canvas @ref="canvas" class="scene-canvas"></canvas>
 
     @if (error is not null)
     {
-        <div class="overlay-center error">Szene konnte nicht geladen werden:<br />@error</div>
+        <div class="overlay-center error">@L.T("load_error")<br />@error</div>
     }
     else if (!ready)
     {
-        <div class="overlay-center">Lade Szene …</div>
+        <div class="overlay-center">@L.T("loading")</div>
     }
 
     @if (debug)
@@ -30,7 +32,7 @@
 
     @if (hover is not null)
     {
-        <div class="hud hud-hover">@RoomRules.LabelForObject(hover, game.Get(interactions.Resolve(hover)))</div>
+        <div class="hud hud-hover">@L.C(RoomRules.LabelForObject(hover, game.Get(interactions.Resolve(hover))))</div>
     }
 
     @if (debug && picked is not null)
@@ -63,28 +65,28 @@
             @if (!endingReportShown)
             {
                 <div class="ending-card" @key="1">
-                    <h1>@e.Title</h1>
-                    <p class="ending-text">@e.Text</p>
+                    <h1>@L.C(e.Title)</h1>
+                    <p class="ending-text">@L.C(e.Text)</p>
                     @if (lines.Count > 0)
                     {
-                        <button class="ending-restart" @onclick="() => endingReportShown = true">@e.Next</button>
+                        <button class="ending-restart" @onclick="() => endingReportShown = true">@L.C(e.Next)</button>
                     }
                     else
                     {
-                        <button class="ending-restart" @onclick="Restart">@e.Restart</button>
+                        <button class="ending-restart" @onclick="Restart">@L.C(e.Restart)</button>
                     }
                 </div>
             }
             else
             {
                 <div class="ending-card ending-report" @key="2">
-                    <h1>@e.ReportTitle</h1>
-                    <ul>@foreach (var l in lines) { <li>@l</li> }</ul>
+                    <h1>@L.C(e.ReportTitle)</h1>
+                    <ul>@foreach (var l in lines) { <li>@L.C(l)</li> }</ul>
                     @if (!string.IsNullOrEmpty(e.Footer))
                     {
-                        <p class="ending-footer">@e.Footer</p>
+                        <p class="ending-footer">@L.C(e.Footer)</p>
                     }
-                    <button class="ending-restart" @onclick="Restart">@e.Restart</button>
+                    <button class="ending-restart" @onclick="Restart">@L.C(e.Restart)</button>
                 </div>
             }
         </div>
@@ -92,7 +94,7 @@
 
     @if (dialog is not null)
     {
-        <div class="hud hud-dialog" @key="dialogId" @onclick="NextDialogPage">@dialog@if (dialogPages.Count > 0)
+        <div class="hud hud-dialog" @key="dialogId" @onclick="AdvanceDialog">@dialog@if (dialogPages.Count > 0)
             {<span class="dialog-more">▸</span>}</div>
     }
 
@@ -101,19 +103,19 @@
         @* Look pad: turn left/right, tilt up/down, centre = straighten view. Icons: inline SVG
            (same look on every platform, no emoji font). *@
         <div class="hud hud-pad">
-            <button class="pad pad-up" title="Nach oben schauen (W / ↑)" @onclick="() => Look(-1)">
+            <button class="pad pad-up" title="@L.T("pad.up")" @onclick="() => Look(-1)">
                 <svg viewBox="0 0 24 24"><path d="m18 15-6-6-6 6" /></svg>
             </button>
-            <button class="pad pad-left" title="Nach links drehen (A / ←)" disabled="@(!View.Turn)" @onclick="() => Turn(-1)">
+            <button class="pad pad-left" title="@L.T("pad.left")" disabled="@(!View.Turn)" @onclick="() => Turn(-1)">
                 <svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>
             </button>
-            <button class="pad pad-center" title="Geradeaus schauen (Leertaste)" @onclick="Recenter">
+            <button class="pad pad-center" title="@L.T("pad.center")" @onclick="Recenter">
                 <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /></svg>
             </button>
-            <button class="pad pad-right" title="Nach rechts drehen (D / →)" disabled="@(!View.Turn)" @onclick="() => Turn(1)">
+            <button class="pad pad-right" title="@L.T("pad.right")" disabled="@(!View.Turn)" @onclick="() => Turn(1)">
                 <svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5" /><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" /></svg>
             </button>
-            <button class="pad pad-down" title="Nach unten schauen (S / ↓)" @onclick="() => Look(1)">
+            <button class="pad pad-down" title="@L.T("pad.down")" @onclick="() => Look(1)">
                 <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
             </button>
         </div>
@@ -122,25 +124,38 @@
     @if (menu is not null)
     {
         <div class="hud hud-menu">
-            <div class="menu-title">@RoomRules.LabelForObject(menu.Interactable, game.Get(interactions.Resolve(menu.Interactable)))</div>
+            <div class="menu-title">@L.C(RoomRules.LabelForObject(menu.Interactable, game.Get(interactions.Resolve(menu.Interactable))))</div>
             <div class="menu-actions">
                 @{ var menuActions = MenuActions(); }
                 @for (var i = 0; i < menuActions.Count; i++)
                 {
                     var action = menuActions[i];
                     <button class="menu-action @(menuKeyboard && menuFocus == i ? "focused" : "")" @onclick="() => RunAction(action)">
-                        @if (i < 9) { <span class="menu-key">@(i + 1)</span> }@action.Label
+                        @if (i < 9) { <span class="menu-key">@(i + 1)</span> }@L.C(action.Label)
                     </button>
                 }
-                <button class="menu-action cancel @(menuKeyboard && menuFocus == menuActions.Count ? "focused" : "")" @onclick="CloseMenu">
-                    <span class="menu-key">Esc</span>Abbrechen
-                </button>
             </div>
+            @* closing is not an action on the object: a quiet corner button, not a pill among the actions *@
+            <button class="menu-close @(menuKeyboard && menuFocus == menuActions.Count ? "focused" : "")" title="@L.T("close")" aria-label="@L.T("close")" @onclick="CancelMenu">
+                <span class="menu-close-x">✕</span>
+            </button>
         </div>
     }
     else if (ready && View.Back is { } backTarget)
     {
-        <button class="hud hud-back" @onclick="() => Back(backTarget)">▼ @(View.BackLabel ?? "Zurück")</button>
+        <button class="hud hud-back" @onclick="() => Back(backTarget)">▼ @(View.BackLabel is { } bl ? L.C(bl) : L.T("back"))</button>
+    }
+
+    @if (ready && !settingsOpen)
+    {
+        <button class="hud hud-settings" title="@L.T("settings.button")" aria-label="@L.T("settings.button")" @onclick="OpenSettings">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
+        </button>
+    }
+
+    @if (settingsOpen)
+    {
+        <SettingsMenu Module="module" OnClose="CloseSettings" OnRestart="Restart" />
     }
 
     @if (ready && menu is null && game.Inventory.Count > 0)
@@ -150,7 +165,7 @@
             {
                 var item = interactions.ItemFor(id);
                 @* name only in the dialog on click/tap; aria-label keeps it for screen readers *@
-                <button class="slot @(id == selectedItem ? "active" : null)" @key="id" aria-label="@item.Name" @onclick="() => ShowItem(id)">
+                <button class="slot @(id == selectedItem ? "active" : null)" @key="id" aria-label="@L.C(item.Name)" @onclick="() => ShowItem(id)">
                     @if (item.Icon is { } icon && icon.EndsWith(".png"))
                     {
                         <img class="slot-img" src="@icon" alt="" draggable="false" />
@@ -232,12 +247,15 @@
         try
         {
             selfRef = DotNetObjectReference.Create(this);
+            await L.InitAsync();
+            L.Changed += OnLanguageChanged;
             comments = CommentBook.Parse(await Http.GetStringAsync(CommentsUrl));
             interactions = InteractionBook.Parse(await Http.GetStringAsync(InteractionsUrl));
             module = await JS.InvokeAsync<IJSObjectReference>("import", SceneModuleUrl);
             viewpoints = await module.InvokeAsync<List<ViewpointInfo>>("init", canvas, selfRef, RoomUrl);
             game = new GameState(interactions.InitialState);
             foreach (var (id, state) in game.All) await ApplyVisual(id, state, animate: false);
+            foreach (var (key, level) in interactions.AmbientStart) Ambient(key, level, 0);
             ready = true;
             _ = WaterLoop(lifetime.Token);
         }
@@ -271,6 +289,15 @@
     [JSInvokable]
     public async Task OnNavKey(string nav)
     {
+        if (nav == "pause")
+        {
+            if (settingsOpen) CloseSettings();
+            else if (menu is not null) { menuOpenedAt = DateTime.MinValue; await CancelMenu(); }
+            else OpenSettings();
+            await InvokeAsync(StateHasChanged);
+            return;
+        }
+        if (settingsOpen) return;
         if (shownEnding is not null)
         {
             if (nav is "enter" or "center") Restart();
@@ -278,7 +305,7 @@
         }
         if (menu is null && dialog is not null && nav is "enter" or "center")
         {
-            NextDialogPage();
+            AdvanceDialog();
             await InvokeAsync(StateHasChanged);
             return;
         }
@@ -307,7 +334,7 @@
                 break;
             case "back" when menu is not null:
                 menuOpenedAt = DateTime.MinValue;
-                await CloseMenu();
+                await CancelMenu();
                 break;
             case "back" when View.Back is { } target:
                 await Back(target);
@@ -365,7 +392,26 @@
     {
         menuOpenedAt = DateTime.MinValue;   // the touch ghost-click guard is not needed for keys
         if (index < actions.Count) await RunAction(actions[index]);
-        else await CloseMenu();
+        else await CancelMenu();
+    }
+
+    /// <summary>Menu closed without choosing anything (✕, Esc).</summary>
+    private async Task CancelMenu()
+    {
+        if (menu is not null) Sfx("ui_menu_close");
+        await CloseMenu();
+    }
+
+    /// <summary>One-shot sound (slot in wwwroot/audio/audio.json); audio is optional and never breaks the game.</summary>
+    private void Sfx(string key, double gain = 1) => _ = CallAudio("sfx", key, gain);
+
+    private void Ambient(string key, double level, double? fade = null) =>
+        _ = fade is null ? CallAudio("ambient", key, level) : CallAudio("ambient", key, level, fade);
+
+    private async Task CallAudio(string fn, params object?[] args)
+    {
+        try { if (module is not null) await module.InvokeVoidAsync(fn, args); }
+        catch { /* audio is optional */ }
     }
 
     private async Task CloseMenu()
@@ -382,11 +428,17 @@
         var target = menu;
         await CloseMenu();
         if (target is null || !action.OfferedAt(currentViewpoint, game)) return;
+        Sfx("ui_click");
+        foreach (var key in action.Sfx ?? []) Sfx(key);
 
         foreach (var id in game.Apply(action)) await ApplyVisual(id, game.Get(id), animate: true);
         if (action.Visual is not null && module is not null) await module.InvokeVoidAsync("applyVisual", action.Visual, true);
         var touched = action.Do == "look" ? null : await ApplyTouch(target.Interactable);
-        if (action.Give is { Length: > 0 } given) selectedItem = given[^1];
+        if (action.Give is { Length: > 0 } given)
+        {
+            selectedItem = given[^1];
+            Sfx("ui_item_get");
+        }
 
         switch (action.Do)
         {
@@ -400,6 +452,12 @@
             case "ending":
                 ShowDialog(action.Text);
                 _ = ShowEndingLater();
+                break;
+            case "flush":
+                water.Flush(game.Get("toilet_drain") == "clogged");
+                SyncRoomWaterState();
+                await SyncWater();
+                ShowDialog(JoinText(action.Text, touched));
                 break;
             case "bail":
                 water.Bail(BailMetres);
@@ -557,6 +615,7 @@
 
     private void ShowItem(string id)
     {
+        Sfx("ui_item_select");
         selectedItem = id;
         var item = interactions.ItemFor(id);
         ShowDialog(item.Text is null ? item.Name : $"{item.Name}\n{item.Text}");
@@ -598,7 +657,14 @@
     private const double DeepWater = 0.03;     // above this the floor is under water: no kneeling at the door gap
 
     /// <summary>Mirrors the room water into the game state, so actions can depend on it.</summary>
-    private void SyncRoomWaterState() => game.Set("room_water", water.Room > DeepWater ? "deep" : "dry");
+    private void SyncRoomWaterState()
+    {
+        var deep = water.Room > DeepWater;
+        if (deep != (game.Get("room_water") == "deep")) Ambient("flood", deep ? 1 : 0);
+        game.Set("room_water", deep ? "deep" : "dry");
+        // flush texts depend on it: "rises to the rim" only when it is not there yet
+        game.Set("toilet_level", water.Toilet >= WaterSim.ToiletBrim ? "brim" : "low");
+    }
 
     private async Task ShowEndingLater()
     {
@@ -610,6 +676,8 @@
     {
         if (shownEnding is not null) return;
         shownEnding = e;
+        _ = CallAudio("ambientAllOff", 3.0);
+        Sfx(ReferenceEquals(e, interactions.GameOver) ? "game_over_sting" : "ending_sting");
         dialog = null;
         menu = null;
         _ = InvokeAsync(StateHasChanged);
@@ -626,6 +694,7 @@
     /// <summary>Shows a text as click-through pages (split at its line breaks); it stays until clicked away.</summary>
     private void ShowDialog(string? text)
     {
+        text = L.C(text);
         if (string.IsNullOrWhiteSpace(text) || shownEnding is not null) return;
         dialogPages.Clear();
         foreach (var page in Paginate(text)) dialogPages.Enqueue(page);
@@ -654,6 +723,28 @@
         dialogId++;
     }
 
+    private void AdvanceDialog()
+    {
+        Sfx(dialogPages.Count > 0 ? "ui_dialog_next" : "ui_dialog_close");
+        NextDialogPage();
+    }
+
+    private bool settingsOpen;
+
+    private void OpenSettings()
+    {
+        settingsOpen = true;
+        Sfx("ui_menu_open");
+        _ = CallAudio("pause", true);
+    }
+
+    private void CloseSettings()
+    {
+        settingsOpen = false;
+        Sfx("ui_menu_close");
+        _ = CallAudio("pause", false);
+    }
+
     private void CloseDialog()
     {
         dialogPages.Clear();
@@ -664,6 +755,7 @@
     public Task OnPicked(PickInfo pick)
     {
         picked = pick;
+        if (menu is null) Sfx("ui_menu_open");
         menu = pick;
         menuFocus = 0;
         menuOpenedAt = DateTime.UtcNow;
@@ -681,13 +773,17 @@
     [JSInvokable]
     public Task OnLightChanged(bool on, bool byTimer)
     {
+        if (on != lightOn) Sfx(on ? "light_on" : "light_off");
         lightOn = on;
         if (!on && byTimer) ShowDialog(comments.OnEvent("light_off_timer"));
         return InvokeAsync(StateHasChanged);
     }
 
+    private void OnLanguageChanged() => _ = InvokeAsync(StateHasChanged);
+
     public async ValueTask DisposeAsync()
     {
+        L.Changed -= OnLanguageChanged;
         if (module is not null)
         {
             try

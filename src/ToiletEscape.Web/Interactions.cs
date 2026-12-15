@@ -33,7 +33,19 @@ public sealed record VisualSpec(
     [property: JsonPropertyName("corridor")] double? Corridor = null,
     [property: JsonPropertyName("tint")] Dictionary<string, double[]>? Tint = null,
     [property: JsonPropertyName("stagger")] double? Stagger = null,
-    [property: JsonPropertyName("delay")] double? Delay = null);
+    [property: JsonPropertyName("delay")] double? Delay = null,
+    [property: JsonPropertyName("press")] string[]? Press = null,
+    [property: JsonPropertyName("pressed")] string[]? Pressed = null,
+    [property: JsonPropertyName("released")] string[]? Released = null,
+    [property: JsonPropertyName("flush")] string? Flush = null,
+    [property: JsonPropertyName("flash")] string[]? Flash = null,
+    [property: JsonPropertyName("flash_move")] double[]? FlashMove = null,
+    [property: JsonPropertyName("flash_seconds")] double? FlashSeconds = null,
+    [property: JsonPropertyName("rattle")] string[]? Rattle = null,
+    [property: JsonPropertyName("rattle_move")] double[]? RattleMove = null,
+    [property: JsonPropertyName("rattle_delay")] double? RattleDelay = null,
+    [property: JsonPropertyName("sfx")] string[]? Sfx = null,
+    [property: JsonPropertyName("ambient")] Dictionary<string, double>? Ambient = null);
 
 /// <summary>One line of the ending's damage report, shown when its state conditions hold.</summary>
 public sealed record EndingLine(
@@ -66,7 +78,8 @@ public sealed record ObjectAction(
     [property: JsonPropertyName("give")] string[]? Give = null,
     [property: JsonPropertyName("take")] string[]? Take = null,
     [property: JsonPropertyName("visual")] VisualSpec? Visual = null,
-    [property: JsonPropertyName("when")] Dictionary<string, string>? When = null)
+    [property: JsonPropertyName("when")] Dictionary<string, string>? When = null,
+    [property: JsonPropertyName("sfx")] string[]? Sfx = null)
 {
     public bool OfferedAt(string viewpoint, GameState state) =>
         (OnlyAt is null || OnlyAt.Contains(viewpoint)) &&
@@ -125,6 +138,7 @@ public sealed class InteractionBook
     [JsonPropertyName("inspect_views")] public Dictionary<string, string> InspectViews { get; init; } = [];
     [JsonPropertyName("aliases")] public Dictionary<string, string> Aliases { get; init; } = [];
     [JsonPropertyName("initial_state")] public Dictionary<string, string> InitialState { get; init; } = [];
+    [JsonPropertyName("ambient_start")] public Dictionary<string, double> AmbientStart { get; init; } = [];
     [JsonPropertyName("items")] public Dictionary<string, ItemInfo> Items { get; init; } = [];
     [JsonPropertyName("visuals")] public Dictionary<string, Dictionary<string, VisualSpec>> Visuals { get; init; } = [];
     [JsonPropertyName("default_actions")] public ObjectAction[] DefaultActions { get; init; } = [];

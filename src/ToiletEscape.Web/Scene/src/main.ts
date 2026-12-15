@@ -18,7 +18,6 @@ import {
   DynamicTexture,
   Engine,
   HemisphericLight,
-  HighlightLayer,
   ImageProcessingConfiguration,
   Matrix,
   Mesh,
@@ -45,6 +44,8 @@ import {
   VertexBuffer,
 } from "@babylonjs/core";
 import "@babylonjs/loaders/glTF";
+import * as audio from "./audio";
+import { WaterFx, type FlushMode, type ToiletInfo } from "./water";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -93,17 +94,31 @@ export interface VisualDto {
   carry?: string[];  // nodes lifted out together with the plunge, then hidden
   lamp?: number[];   // damaged ceiling lamp: [level 0..1, r, g, b, shift_m] - dim, tinted, light from one end
   corridor?: number; // corridor light behind the door, 0..1 (fades; instant when not animated)
-  tint?: Record<string, number[]>; // mesh name -> [r, g, b] base colour (fades); [] = back to the original
+  tint?: Record<string, number[]>; // mesh name -> [r, g, b(, alpha)] base colour (fades); [] = back to the original
   stagger?: number;  // animated only: the player nearly falls over (strength, 1 = full)
   delay?: number;    // animated only: seconds before this visual starts (e.g. until something hits)
+  press?: string[];    // buttons: pushed in towards the wall and let go (animated only)
+  pressed?: string[];  // buttons held in (e.g. wedged with a paperclip)
+  released?: string[]; // held buttons let go
+  flush?: FlushMode;   // water in the bowl: free / clogged / full flush, running (jammed) / stop
+  flash?: string[];      // animated only: an item used here - shown, slides in from flash_move, works, slides back, hidden
+  flash_move?: number[]; // Blender vector (m): where the flashed item comes from (default: 10 cm towards the player)
+  flash_seconds?: number; // total time, default 2.2
+  rattle?: string[];     // animated only: nodes shake along rattle_move and settle (a blocked door jolting)
+  rattle_move?: number[]; // Blender vector (m), default 6 mm along x
+  rattle_delay?: number;  // seconds before the rattle (the rest of the visual starts at once)
+  sfx?: string[];         // animated only: one-shot sounds (slots in wwwroot/audio/audio.json), after delay
+  ambient?: Record<string, number>; // ambient loops -> level (0 = off); instant when not animated
 }
 
 interface Motion {
   node: TransformNode;
   base: Vector3;
-  kind: "yank" | "tug" | "plunge" | "carry";
+  kind: "yank" | "tug" | "plunge" | "carry" | "flash" | "rattle";
   t: number;
   scale: number;
+  move?: Vector3;   // flash / rattle: offset in the parent's local space
+  dur?: number;     // flash / rattle: total seconds
 }
 
 export interface PickDto {
@@ -116,6 +131,11 @@ export interface PickDto {
 // Tunables
 // ---------------------------------------------------------------------------
 
+/** Focus tint over hovered / selected objects: a cool light blue, reads on white ceramic and on chrome. */
+const PRESS_DEPTH = 0.005;   // m, flush button travel
+const PRESS_SECONDS = 0.55;  // in, hold, out
+const FOCUS_COLOR = new Color3(0.45, 0.72, 1.0);
+const FOCUS_ALPHA = 0.26;
 const LOOK_SPEED = 0.0045;          // radians per pixel of drag
 const PITCH_LIMIT = (80 * Math.PI) / 180;
 const DRAG_THRESHOLD_PX = 5;
@@ -134,9 +154,12 @@ const PLUNGE_LIFT = 0.4;      // pull out of the bowl
 const PLUNGE_LIFT_HEIGHT = 0.4;
 const PLUNGE_HOLD = 0.5;
 const PLUNGE_PUSHES = PLUNGE_STROKES * PLUNGE_STROKE;
-const MOTION_SECONDS = { yank: YANK_SECONDS + YANK_HOLD, tug: TUG_SECONDS,
+const FLASH_SECONDS = 2.2;
+const FLASH_SLIDE = 0.35;     // in / out
+const RATTLE_SECONDS = 0.6;
+const MOTION_SECONDS: Record<string, number> = { yank: YANK_SECONDS + YANK_HOLD, tug: TUG_SECONDS,
                          plunge: PLUNGE_PUSHES + PLUNGE_LIFT + PLUNGE_HOLD,
-                         carry: PLUNGE_PUSHES + PLUNGE_LIFT + PLUNGE_HOLD } as const;
+                         carry: PLUNGE_PUSHES + PLUNGE_LIFT + PLUNGE_HOLD };
 const STAGGER_RISE = 0.14;     // nearly falling over: fast lurch back ...
 const STAGGER_FALL = 0.9;      // ... slow recovery
 const STAGGER_BACK = 0.07;
@@ -153,7 +176,7 @@ const NAV_KEYS: Record<string, string> = {
   ArrowRight: "right", d: "right", D: "right",
   ArrowUp: "up", w: "up", W: "up",
   ArrowDown: "down", s: "down", S: "down",
-  Escape: "back", Backspace: "back",
+  Escape: "pause", Backspace: "back",
   " ": "center",
   Enter: "enter",
   F9: "debug",
@@ -286,11 +309,15 @@ class ToiletViewer {
   private pointerDown: { x: number; y: number; button: number } | null = null;
   private dragging = false;
   private hovered: Node | null = null;
+  // keyboard selection of a large surface (water): the visible point it was found at
+  private hoverPoint: Vector3 | null = null;
   private selected: Node | null = null;  // object whose action menu is open
   private hinges = new Map<Node, Hinge>();
   private levels = new Map<Node, { current: number; target: number }>();
-  private tints = new Map<AbstractMesh, { original: Color3; from: Color3; to: Color3; t: number }>();
+  private tints = new Map<AbstractMesh, { original: Color3; from: Color3; to: Color3; t: number;
+                                          alpha0: number; alphaFrom: number; alphaTo: number }>();
   private motions: Motion[] = [];
+  private water: WaterFx | null = null;
   private staggerT = -1;            // < 0: no stagger running
   private staggerStrength = 0;
   private staggerOffset = new Vector3();
@@ -299,7 +326,11 @@ class ToiletViewer {
   private watchReturnAt = 0;
   private lastUserMove = -1;           // time of the last camera input by the player
   private freeLook = false;             // drag to look around (option); default: turn arrows
-  private highlight: HighlightLayer;
+  // focus: a light tint over the parts of the hovered / selected object (no glow layer: its stencil
+  // outline frayed where parts touch, e.g. seat on bowl)
+  private focusMeshes: AbstractMesh[] = [];
+  // buttons: rest position, held in, running press (seconds, -1 = none)
+  private presses = new Map<TransformNode, { base: Vector3; held: boolean; t: number }>();
 
   private ceilingLight!: SpotLight;
   private fillLight!: HemisphericLight;
@@ -343,10 +374,6 @@ class ToiletViewer {
     this.camera.maxZ = 30;
     this.camera.fov = 0.85;
 
-    this.highlight = new HighlightLayer("hover", this.scene, { isStroke: true, blurHorizontalSize: 0.6,
-                                                                 blurVerticalSize: 0.6 });
-    this.highlight.innerGlow = false;
-
     window.addEventListener("resize", this.onResize);
     canvas.addEventListener("contextmenu", (e) => e.preventDefault()); // right-drag = look around
     window.addEventListener("keydown", this.onKey);
@@ -359,6 +386,7 @@ class ToiletViewer {
 
     this.collectViewpoints();
     this.setupMaterials();
+    this.water = new WaterFx(this.scene);
     this.setupLights();
     this.setupMirror();
     this.setupReflections();
@@ -424,6 +452,10 @@ class ToiletViewer {
       this.pitch = pitch;
       this.tween = null;
     } else {
+      if (name !== this.currentViewpoint) {
+        const level = this.water?.roomLevel() ?? null;
+        audio.sfx(level !== null && level > 0.03 ? "step_wade" : "step");
+      }
       this.tween = { fromPos: this.restPos(), toPos: vp.position.clone(), fromYaw: this.yaw,
                      toYaw: yaw, fromPitch: this.pitch, toPitch: pitch, t: 0 };
     }
@@ -528,6 +560,13 @@ class ToiletViewer {
       }, v.delay * 1000);
       return;
     }
+    if (animate) for (const k of v.sfx ?? []) audio.sfx(k);
+    for (const [k, level] of Object.entries(v.ambient ?? {})) audio.ambient(k, level, animate ? undefined : 0);
+    if (animate && v.rattle && !v.rattle_delay) audio.sfx("door_rattle");
+    if (animate && v.flush && v.flush !== "stop" && v.flush !== "running") audio.sfx("flush_" + v.flush);
+    if (v.flush === "running") audio.ambient("flush_running", 1, animate ? undefined : 0);
+    if (v.flush === "stop") audio.ambient("flush_running", 0, animate ? undefined : 0);
+    if (animate && v.press?.length) audio.sfx("flush_button");
     // "Prefix_*" matches every node whose name starts with Prefix_
     const byName = (name: string) => name.endsWith("*")
       ? this.scene.getNodes().filter((n) => n.name.startsWith(name.slice(0, -1)))
@@ -558,13 +597,41 @@ class ToiletViewer {
       for (const name of names ?? []) for (const n of byName(name)) {
         if (!(n instanceof TransformNode)) continue;
         if (!animate) { if (kind !== "tug") n.setEnabled(false); continue; }
-        if (kind === "plunge") n.setEnabled(true);
+        if (kind === "plunge") {
+          n.setEnabled(true);
+          const brush = /brush/i.test(n.name);
+          for (let i = 0; i < PLUNGE_STROKES; i++) {
+            window.setTimeout(() => audio.sfx(brush ? "brush_stir" : "plunger_plunge"), i * PLUNGE_STROKE * 1000);
+          }
+          if (!brush) window.setTimeout(() => audio.sfx("plunger_pull_out"), PLUNGE_PUSHES * 1000);
+        }
         // restarting a running motion: keep its rest position, not the displaced one
         const base = this.motions.find((m) => m.node === n)?.base ?? n.position.clone();
         this.motions = this.motions.filter((m) => m.node !== n);
         if (kind === "carry") n.setEnabled(true);
         const scale = kind === "tug" && typeof v.tug_scale === "number" ? v.tug_scale : 1;
         this.motions.push({ node: n, base, kind, t: 0, scale });
+      }
+    }
+    if (animate && v.rattle && v.rattle_delay) {
+      const later: VisualDto = { rattle: v.rattle, rattle_move: v.rattle_move };
+      window.setTimeout(() => this.applyVisual(later, true), v.rattle_delay * 1000);
+      v = { ...v, rattle: undefined };
+    }
+    for (const [names, kind] of [[v.flash, "flash"], [v.rattle, "rattle"]] as const) {
+      for (const name of names ?? []) for (const n of byName(name)) {
+        if (!(n instanceof TransformNode)) continue;
+        if (!animate) { if (kind === "flash") n.setEnabled(false); continue; }
+        const base = this.motions.find((m) => m.node === n)?.base ?? n.position.clone();
+        this.motions = this.motions.filter((m) => m.node !== n);
+        const mv = kind === "flash" ? (v.flash_move ?? [0.1, 0, 0]) : (v.rattle_move ?? [0.006, 0, 0]);
+        const dirWorld = this.blenderToWorld(mv).subtract(this.blenderToWorld([0, 0, 0]));
+        const parent = n.parent as TransformNode | null;
+        const inv = parent ? parent.computeWorldMatrix(true).clone().invert() : Matrix.Identity();
+        const move = Vector3.TransformNormal(dirWorld, inv);
+        const dur = kind === "flash" ? (v.flash_seconds ?? FLASH_SECONDS) : RATTLE_SECONDS;
+        if (kind === "flash") { n.setEnabled(true); n.position.copyFrom(base.add(move)); }
+        this.motions.push({ node: n, base, kind, t: 0, scale: 1, move, dur });
       }
     }
     for (const name of v.play ?? []) {
@@ -574,8 +641,43 @@ class ToiletViewer {
       if (animate) g.start(false, 1, g.from, g.to);
       else { g.start(false, 1, g.to, g.to); }
     }
+    for (const [names, how] of [[v.pressed, "hold"], [v.released, "let"], [v.press, "tap"]] as const) {
+      for (const name of names ?? []) for (const n of byName(name)) {
+        if (!(n instanceof TransformNode)) continue;
+        let p = this.presses.get(n);
+        if (!p) { p = { base: n.position.clone(), held: false, t: -1 }; this.presses.set(n, p); }
+        if (how === "hold") p.held = true;
+        else if (how === "let") p.held = false;
+        else if (animate && !p.held) p.t = 0;
+        this.applyPress(n, p);
+      }
+    }
+    if (v.flush) this.water?.flush(animate || v.flush === "running" || v.flush === "stop" ? v.flush : "stop");
     if (this.selected && !this.selected.isEnabled()) this.selected = null;
     this.refreshHighlight();
+  }
+
+  /** Button travel: towards the wall it is mounted on (Blender +y, the pre-wall), in the node's parent space. */
+  private applyPress(n: TransformNode, p: { base: Vector3; held: boolean; t: number }) {
+    let k = p.held ? 1 : 0;
+    if (!p.held && p.t >= 0) {
+      const t = p.t;
+      k = t < 0.1 ? t / 0.1 : t < 0.3 ? 1 : Math.max(0, 1 - (t - 0.3) / (PRESS_SECONDS - 0.3));
+    }
+    const dirWorld = this.blenderToWorld([0, 1, 0]).subtract(this.blenderToWorld([0, 0, 0]));
+    const parent = n.parent as TransformNode | null;
+    const inv = parent ? parent.computeWorldMatrix(true).clone().invert() : Matrix.Identity();
+    const local = Vector3.TransformNormal(dirWorld, inv).normalize();
+    n.position.copyFrom(p.base.add(local.scale(PRESS_DEPTH * k)));
+  }
+
+  private updatePresses(dt: number) {
+    for (const [n, p] of this.presses) {
+      if (p.t < 0) continue;
+      p.t += dt;
+      if (p.t >= PRESS_SECONDS) p.t = -1;
+      this.applyPress(n, p);
+    }
   }
 
   private setHinge(n: Node, open: boolean, animate: boolean) {
@@ -618,6 +720,9 @@ class ToiletViewer {
     for (const n of this.scene.getNodes()) {
       if (n.name !== name) continue;
       const l = this.levels.get(n);
+      if (l && n.name === "Floor_Water" && t < l.target - 0.01) {
+        this.water?.ripple("room", this.eyePos.x + Math.sin(this.yaw) * 0.3, this.eyePos.z + Math.cos(this.yaw) * 0.3, "bail", 1.4);
+      }
       if (l) l.target = t;
       else this.levels.set(n, { current: t, target: t });
       this.applyLevel(n as AbstractMesh, this.levels.get(n)!.current);
@@ -648,12 +753,28 @@ class ToiletViewer {
       return PLUNGE_LIFT_HEIGHT * (1 - Math.pow(1 - k, 3));
     };
     for (const m of this.motions) {
+      const t0 = m.t;
       m.t += dt;
       let dy = 0;
       if (m.kind === "yank") {
         dy = YANK_HEIGHT * (1 - Math.pow(1 - Math.min(1, m.t / YANK_SECONDS), 3));
       } else if (m.kind === "tug") {
         dy = m.t < TUG_SECONDS ? m.scale * TUG_HEIGHT * Math.sin((Math.PI * m.t) / TUG_SECONDS) : 0;
+      } else if (m.kind === "flash" || m.kind === "rattle") {
+        const d = m.dur ?? FLASH_SECONDS;
+        let k: number;
+        if (m.kind === "flash") {
+          // slide in (ease out), work (small pokes along the same line), slide back out (ease in)
+          const out = d - FLASH_SLIDE;
+          k = m.t < FLASH_SLIDE ? Math.pow(1 - m.t / FLASH_SLIDE, 3)
+            : m.t < out ? 0.12 * Math.pow(Math.sin((Math.PI * (m.t - FLASH_SLIDE)) / 0.45), 2)
+            : Math.pow(Math.min(1, (m.t - out) / FLASH_SLIDE), 3);
+        } else {
+          k = Math.sin(m.t * 2 * Math.PI * 9) * Math.exp(-6 * m.t / d);
+        }
+        m.node.position.copyFrom(m.base.add(m.move!.scale(k)));
+        if (m.t >= d) { if (m.kind === "flash") m.node.setEnabled(false); m.node.position.copyFrom(m.base); }
+        continue;
       } else if (m.kind === "plunge") {
         // quick push down, slower suck back up; then out of the bowl
         dy = m.t < PLUNGE_PUSHES ? -PLUNGE_DEPTH * Math.pow(Math.sin((Math.PI * (m.t % PLUNGE_STROKE)) / PLUNGE_STROKE), 2)
@@ -662,9 +783,76 @@ class ToiletViewer {
         dy = lift(m.t);
       }
       m.node.position.set(m.base.x, m.base.y + dy, m.base.z);
+      if (m.kind === "plunge") {
+        try { this.plungeFx(m, t0, dy); } catch (err) { this.reportOnce("plungeFx", err); }
+      }
       if (m.kind !== "tug" && m.t >= MOTION_SECONDS[m.kind]) { m.node.setEnabled(false); m.node.position.copyFrom(m.base); }
     }
-    this.motions = this.motions.filter((m) => m.t < MOTION_SECONDS[m.kind]);
+    this.motions = this.motions.filter((m) => m.t < (m.dur ?? MOTION_SECONDS[m.kind]));
+  }
+
+  /** Debug: water effects and the toilet surface (screenshot tools). */
+  get waterFx() { return this.water; }
+  debugToilet() { return this.toiletInfo(); }
+
+  /** Toilet water surface for the water effects (null before the room is loaded). */
+  private toiletInfo(): ToiletInfo | null {
+    const m = this.scene.getMeshByName("Toilet_Water");
+    if (!m) return null;
+    const bb = m.getBoundingInfo().boundingBox;
+    const c = bb.centerWorld;
+    const bowl = this.scene.getMeshByName("Toilet_Bowl")?.getBoundingInfo().boundingBox;
+    const drain = this.scene.getMeshByName("Toilet_DrainHole")?.getBoundingInfo().boundingBox.centerWorld.clone() ?? null;
+    return { centre: c.clone(), radii: [Math.max(0.02, bb.extendSizeWorld.x), Math.max(0.02, bb.extendSizeWorld.z)],
+             waterY: c.y, visible: m.isEnabled(), drain,
+             bottomY: bowl ? bowl.minimumWorld.y : c.y - 0.25, rimY: bowl ? bowl.maximumWorld.y : c.y + 0.04 };
+  }
+
+  /**
+   * Plunger / brush in the bowl: the water swells with every push, squirts out round the cup, ripples run
+   * to the rim; pulling the plunger out ends with a big plop. The brush only splashes a little and swirls.
+   */
+  private plungeFx(m: Motion, t0: number, dy: number) {
+    const w = this.water;
+    const ti = this.toiletInfo();
+    if (!w || !ti?.visible) return;
+    const brush = /Brush/i.test(m.node.name);
+    const t1 = m.t;
+    const at = m.node.getAbsolutePosition();
+    const origin = new Vector3(brush ? ti.centre.x : at.x, ti.waterY, brush ? ti.centre.z : at.z);
+    const color = (m.node.getScene().getMeshByName("Toilet_Water")?.material as PBRMaterial | null)?.albedoColor;
+    const crossed = (ts: number) => t0 < ts && t1 >= ts;
+    w.setLift("toilet", t1 < PLUNGE_PUSHES ? Math.max(0, -dy) * (brush ? 0.15 : 0.6) : 0);
+    for (let i = 0; i < PLUNGE_STROKES; i++) {
+      const ts = (i + 0.35) * PLUNGE_STROKE;          // the push is fastest here
+      if (!crossed(ts)) continue;
+      if (brush) {
+        w.splash(origin, 10 + 4 * i, 0.05, [0.4, 1.0], [0.1, 0.45], color, [0.002, 0.004]);
+        for (let k = 0; k < 3; k++) {
+          const a = t1 * 5 + (k * 2 * Math.PI) / 3;
+          w.ripple("toilet", origin.x + Math.cos(a) * 0.05, origin.z + Math.sin(a) * 0.05, "stir");
+        }
+      } else {
+        // every push a bit wilder: a crown squirting out round the cup, plus a few far fliers
+        w.splash(origin, 55 + 30 * i, 0.075, [0.9 + 0.35 * i, 2.0 + 0.6 * i], [0.25, 0.8 + 0.25 * i], color,
+                 [0.003, 0.0075]);
+        w.splash(origin, 6 + 4 * i, 0.07, [1.6, 2.6 + 0.4 * i], [0.9, 1.5 + 0.3 * i], color, [0.003, 0.006]);
+        w.ripple("toilet", origin.x, origin.z, "plunge", 1.2 + 0.4 * i);
+      }
+    }
+    const out = PLUNGE_PUSHES + 0.06;                 // the cup comes free
+    if (crossed(out)) {
+      if (brush) {
+        w.splash(origin, 14, 0.02, [0.0, 0.35], [0.0, 0.15], color, [0.002, 0.0045]);
+        w.ripple("toilet", origin.x, origin.z, "stir", 1.5);
+      } else {
+        // the cup comes free with a slurp: a column shoots up, a ring slops over the rim
+        w.splash(origin, 110, 0.025, [1.6, 3.6], [0.05, 0.55], color, [0.0035, 0.009]);
+        w.splash(origin, 50, 0.08, [0.6, 1.4], [0.6, 1.3], color, [0.003, 0.007]);
+        w.ripple("toilet", origin.x, origin.z, "plop", 1.6);
+      }
+    }
+    if (crossed(out + 0.25) && !brush) w.ripple("toilet", origin.x, origin.z, "plop", 0.8);
   }
 
   /** One damped lurch backwards (no shaking): fast out, slow back. Returns the extra pitch/roll. */
@@ -690,11 +878,16 @@ class ToiletViewer {
       m.material = m.material.clone(m.material.name + "_tint");
       const c = this.baseColor(m);
       if (!c) return;
-      tint = { original: c.clone(), from: c.clone(), to: c.clone(), t: 1 };
+      const a = m.material!.alpha;
+      tint = { original: c.clone(), from: c.clone(), to: c.clone(), t: 1,
+               alpha0: a, alphaFrom: a, alphaTo: a };
       this.tints.set(m, tint);
     }
     tint.from = this.baseColor(m)?.clone() ?? tint.original.clone();
     tint.to = rgb.length >= 3 ? new Color3(rgb[0], rgb[1], rgb[2]) : tint.original.clone();
+    // optional 4th value: opacity (murky water lets less of the bowl through)
+    tint.alphaFrom = m.material!.alpha;
+    tint.alphaTo = rgb.length >= 4 ? rgb[3] : tint.alpha0;
     tint.t = animate ? 0 : 1;
     this.applyTint(m, tint);
   }
@@ -706,9 +899,11 @@ class ToiletViewer {
     return null;
   }
 
-  private applyTint(m: AbstractMesh, tint: { from: Color3; to: Color3; t: number }) {
+  private applyTint(m: AbstractMesh, tint: { from: Color3; to: Color3; t: number; alphaFrom: number; alphaTo: number }) {
     const c = this.baseColor(m);
-    if (c) Color3.LerpToRef(tint.from, tint.to, easeInOut(tint.t), c);
+    const k = easeInOut(tint.t);
+    if (c) Color3.LerpToRef(tint.from, tint.to, k, c);
+    if (m.material) m.material.alpha = tint.alphaFrom + (tint.alphaTo - tint.alphaFrom) * k;
   }
 
   private updateTints(dt: number) {
@@ -1076,15 +1271,20 @@ class ToiletViewer {
     });
   }
 
-  private interactableAt(x: number, y: number): Node | null {
+  /** hit (optional): receives the world point that was clicked on the returned object. */
+  private interactableAt(x: number, y: number, hit?: { point: Vector3 | null }): Node | null {
     const usable = (m: AbstractMesh) => m.isPickable && m.isEnabled() && m.isVisible;
     // Water is clear: things lying in it can be reached through the surface. Only where nothing
     // interactable lies under it does the click go to the water itself (bailing).
     const under = this.scene.pick(x, y, (m) => usable(m) && !this.isWater(m));
     const below = this.interactableOf(under?.pickedMesh ?? null);
-    if (below) return below;
-    const hit = this.scene.pick(x, y, usable);
-    return this.interactableOf(hit?.pickedMesh ?? null);
+    if (below) {
+      if (hit) hit.point = under?.pickedPoint ?? null;
+      return below;
+    }
+    const top = this.scene.pick(x, y, usable);
+    if (hit) hit.point = top?.pickedPoint ?? null;
+    return this.interactableOf(top?.pickedMesh ?? null);
   }
 
   private isWater(m: AbstractMesh): boolean {
@@ -1092,7 +1292,8 @@ class ToiletViewer {
   }
 
   private refreshHighlight() {
-    this.highlight.removeAllMeshes();
+    for (const m of this.focusMeshes) m.renderOverlay = false;
+    this.focusMeshes = [];
     const n = this.selected ?? this.hovered;
     if (!n) return;
     // An object can consist of several parts (faucet body, lever, spout): highlight all of them
@@ -1101,13 +1302,23 @@ class ToiletViewer {
     for (const r of roots) {
       if (!r.isEnabled()) continue;
       const meshes = r instanceof Mesh ? [r, ...r.getChildMeshes()] : (r as AbstractMesh).getChildMeshes?.() ?? [];
-      for (const m of meshes) if (m instanceof Mesh) this.highlight.addMesh(m, new Color3(1, 0.85, 0.4));
+      for (const m of meshes) if (m instanceof Mesh && m.isEnabled() && m.isVisible) this.focusMeshes.push(m);
+    }
+    // running / standing water belongs to the object but is not the object (faucet stream, sink water):
+    // only tinted when the object is nothing but water (the flood)
+    const solid = this.focusMeshes.filter((m) => !/Water/.test(m.name));
+    if (solid.length) this.focusMeshes = solid;
+    for (const m of this.focusMeshes) {
+      m.overlayColor = FOCUS_COLOR;
+      m.overlayAlpha = FOCUS_ALPHA;
+      m.renderOverlay = true;
     }
   }
 
   private setHover(n: Node | null) {
     if (n === this.hovered) return;
     this.hovered = n;
+    this.hoverPoint = null;
     this.refreshHighlight();
     this.canvas.style.cursor = n ? "pointer" : this.freeLook ? "grab" : "default";
     const ex = extrasOf(n);
@@ -1115,7 +1326,9 @@ class ToiletViewer {
   }
 
   private pick(x: number, y: number) {
-    this.pickNode(this.interactableAt(x, y));
+    const hit = { point: null as Vector3 | null };
+    const n = this.interactableAt(x, y, hit);
+    this.pickNode(n, hit.point);
   }
 
   /** Keyboard: highlight the next/previous object in view (left to right); Enter then opens its menu. */
@@ -1125,7 +1338,23 @@ class ToiletViewer {
     const transform = this.scene.getTransformMatrix();
     const eye = this.camera.globalPosition;
     const forward = this.camera.getDirection(Vector3.Forward());
-    const found = new Map<string, { node: Node; x: number }>();
+    const found = new Map<string, { node: Node; x: number; point?: Vector3 }>();
+    // Water is one big surface: its middle is mostly out of view or under something. Find it with
+    // rays through a screen grid instead; the hit nearest to the screen centre stands for it.
+    const w = this.canvas.clientWidth, h = this.canvas.clientHeight;   // scene.pick takes CSS pixels
+    let bestWater: { node: Node; x: number; point: Vector3; d: number } | null = null;
+    for (let gy = 0; gy < 7; gy++) {
+      for (let gx = 0; gx < 9; gx++) {
+        const sx = (0.06 + 0.88 * gx / 8), sy = (0.06 + 0.88 * gy / 6);
+        const hit = this.scene.pick(sx * w, sy * h, (m) => m.isPickable && m.isEnabled() && m.isVisible);
+        if (!hit?.pickedMesh || !hit.pickedPoint || !this.isWater(hit.pickedMesh)) continue;
+        const d = Math.hypot(sx - 0.5, sy - 0.5);
+        if (!bestWater || d < bestWater.d) {
+          bestWater = { node: this.interactableOf(hit.pickedMesh)!, x: sx, point: hit.pickedPoint.clone(), d };
+        }
+      }
+    }
+    if (bestWater) found.set("floor_water", { node: bestWater.node, x: bestWater.x, point: bestWater.point });
     for (const m of this.scene.meshes) {
       if (!m.isEnabled() || !m.isVisible || !m.isPickable) continue;
       const owner = this.interactableOf(m);
@@ -1149,11 +1378,17 @@ class ToiletViewer {
     const i = list.findIndex((e) => extrasOf(e.node)?.["interactable"] === curId);
     const next = i < 0 ? (dir > 0 ? 0 : list.length - 1) : (i + dir + list.length) % list.length;
     this.setHover(list[next].node);
+    this.hoverPoint = list[next].point ?? null;
+  }
+
+  /** Debug: interactable id under the keyboard / pointer highlight. */
+  hoveredId(): string | null {
+    return this.hovered ? String(extrasOf(this.hovered)?.["interactable"] ?? this.hovered.name) : null;
   }
 
   /** Keyboard: open the menu of the highlighted object. */
   pickHovered() {
-    if (this.hovered) this.pickNode(this.hovered);
+    if (this.hovered) this.pickNode(this.hovered, this.hoverPoint);
   }
 
   private interactableOf(m: Node | null): Node | null {
@@ -1170,7 +1405,8 @@ class ToiletViewer {
     this.pickNode(this.scene.getNodes().find((n) => n.isEnabled() && extrasOf(n)?.["interactable"] === id) ?? null);
   }
 
-  private pickNode(n: Node | null) {
+  /** at: the clicked world point (pointer picks only), so the water reacts where it was touched. */
+  private pickNode(n: Node | null, at: Vector3 | null = null) {
     this.selected = n;
     this.refreshHighlight();
     if (!n) {
@@ -1178,10 +1414,44 @@ class ToiletViewer {
       return;
     }
     const ex = extrasOf(n) ?? {};
+    try { this.reachFx(n, at); } catch (err) { this.reportOnce("reachFx", err); }
     const props: Record<string, string> = {};
     for (const [k, v] of Object.entries(ex)) props[k] = Array.isArray(v) ? v.join(", ") : String(v);
     const dto: PickDto = { node: n.name, interactable: String(ex["interactable"]), props };
     void this.dotnet?.invokeMethodAsync("OnPicked", dto);
+  }
+
+  /** Reaching into the flood for something lying in it (or into the water itself): rings and a few drops. */
+  private reachFx(n: Node, at: Vector3 | null = null) {
+    const w = this.water;
+    if (!w) return;
+    const meshes = n instanceof AbstractMesh ? [n, ...n.getChildMeshes()] : (n as TransformNode).getChildMeshes?.() ?? [];
+    if (!meshes.length) return;
+    let p: Vector3;
+    if (this.isWater(meshes[0])) {
+      // the water itself: where it was clicked, else (keyboard) in front of the feet
+      p = at?.clone() ?? new Vector3(this.eyePos.x + Math.sin(this.yaw) * 0.35, 0, this.eyePos.z + Math.cos(this.yaw) * 0.35);
+    } else {
+      // a thing in the water: is its underside wet; rings where the hand goes in (click point, else its middle)
+      const bbs = meshes.map((m) => m.getBoundingInfo().boundingBox);
+      p = new Vector3(at?.x ?? bbs.reduce((a, b) => a + b.centerWorld.x, 0) / bbs.length,
+                      Math.min(...bbs.map((b) => b.minimumWorld.y)),
+                      at?.z ?? bbs.reduce((a, b) => a + b.centerWorld.z, 0) / bbs.length);
+    }
+    // something in the bowl while the flood is still below the rim: the bowl water answers, not the flood
+    const ti = this.toiletInfo();
+    if (!this.isWater(meshes[0]) && ti && w.inSeparateBowl(p.x, p.z, ti)) {
+      if (p.y > ti.waterY) return;
+      w.ripple("toilet", p.x, p.z, "reach", 1.0);
+      audio.sfx("water_touch", 0.6);
+      w.splash(new Vector3(p.x, ti.waterY, p.z), 6, 0.03, [0.25, 0.6], [0.05, 0.25], undefined, [0.002, 0.0035]);
+      return;
+    }
+    const y = w.roomWaterAt(p.x, p.z, 0.015);
+    if (y === null || (!this.isWater(meshes[0]) && p.y > y)) return;
+    w.ripple("room", p.x, p.z, "reach", 1.3);
+    audio.sfx("water_touch");
+    w.splash(new Vector3(p.x, y, p.z), 8, 0.05, [0.25, 0.7], [0.05, 0.3], undefined, [0.002, 0.004]);
   }
 
   // --- per frame ------------------------------------------------------------
@@ -1191,7 +1461,8 @@ class ToiletViewer {
     // a failing effect must never freeze the camera
     for (const [name, step] of [["hinges", () => this.updateHinges(dt)], ["levels", () => this.updateLevels(dt)],
                                  ["tints", () => this.updateTints(dt)],
-                                 ["motions", () => this.updateMotions(dt)]] as const) {
+                                 ["motions", () => this.updateMotions(dt)], ["presses", () => this.updatePresses(dt)],
+                                 ["water", () => this.water?.update(dt, this.eyePos, this.yaw, this.toiletInfo())]] as const) {
       try { step(); } catch (err) { this.reportOnce(name, err); }
     }
     if (this.watchReturn && !this.tween && now >= this.watchReturnAt) {
@@ -1241,8 +1512,17 @@ class ToiletViewer {
     this.ceilingLight.position.copyFrom(this.ceilingBase).addInPlaceFromFloats(this.lamp.shift, 0, 0);
     this.scene.environmentIntensity = ENV_INTENSITY * level + 0.005;
     if (this.lampMaterial) {
-      this.lampMaterial.emissiveIntensity = this.lampEmissive * Math.max(level, 0.02);
-      if (damaged) this.lampMaterial.emissiveColor = this.lamp.color;
+      if (damaged) {
+        // the panel itself must look as green as the light it throws: the pale light colour would burn out
+        // to white at full emission, so push its saturation (3x away from white) and keep the glow lower
+        const c = this.lamp.color;
+        const sat = new Color3(1 + (c.r - 1) * 3, 1 + (c.g - 1) * 3, 1 + (c.b - 1) * 3).clampToRef(0, 1, new Color3());
+        this.lampMaterial.emissiveColor = sat;
+        this.lampMaterial.albedoColor = sat;
+        this.lampMaterial.emissiveIntensity = Math.min(this.lampEmissive, 0.9) * Math.max(level, 0.02) / Math.max(this.lamp.target, 0.05) * 0.6;
+      } else {
+        this.lampMaterial.emissiveIntensity = this.lampEmissive * Math.max(level, 0.02);
+      }
     }
   }
 
@@ -1291,6 +1571,16 @@ export async function init(canvas: HTMLCanvasElement, dotnet: DotNetRef | null, 
     scene: viewer.babylonScene,
     lookFrom: (pos: number[], target: number[]) => viewer?.lookFrom(pos, target),
     pick: (id: string) => viewer?.pickInteractable(id),
+    applyVisual: (v: VisualDto, animate = true) => viewer?.applyVisual(v, animate),
+    setLevel: (name: string, t: number) => viewer?.setLevel(name, t),
+    walkTo: (n: string) => viewer?.goTo(n),
+    audio: () => audio.audioState(),
+    turn: (dir: number) => viewer?.turn(dir),
+    water: () => viewer?.waterFx,
+    cycle: (dir: number) => viewer?.cycleTarget(dir),
+    hovered: () => viewer?.hoveredId(),
+    toilet: () => viewer?.debugToilet(),
+    engine: () => viewer?.babylonScene.getEngine(),
   };
   return vps;
 }
@@ -1328,6 +1618,13 @@ export function applyVisual(v: VisualDto, animate: boolean) {
 }
 
 /** Eye height of the player above the floor (Blender z, metres), without the momentary lurch. */
+export const sfx = (key: string, gain = 1) => audio.sfx(key, gain);
+export const ambient = (key: string, level: number, fade?: number) => audio.ambient(key, level, fade);
+export const ambientAllOff = (fade?: number) => audio.ambientAllOff(fade);
+export const setVolume = (bus: "ambient" | "sfx", value: number) => audio.setVolume(bus, value);
+export const getVolumes = () => audio.getVolumes();
+export const pause = (on: boolean) => audio.pause(on);
+
 export function eyeHeight(): number {
   return viewer?.eyeHeight() ?? 1.6;
 }
