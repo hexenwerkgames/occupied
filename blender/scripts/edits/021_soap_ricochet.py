@@ -22,6 +22,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import common as C  # noqa: E402
+import cracks as K  # noqa: E402
 
 bpy = C.bpy
 import bmesh  # noqa: E402
@@ -114,32 +115,8 @@ def jagged_disc(bm, centre, n, rnd, r0, r1, lift, count=11):
 
 
 def crack_ribbons(bm, start, normal, rnd, branches, length, clip, lift=0.0004):
-    """Random-walk cracks on a flat surface (same look as edit 019)."""
-    t0 = normal.orthogonal().normalized()
-    for b in range(branches):
-        a = 2 * math.pi * b / branches + rnd.uniform(-0.4, 0.4)
-        stack = [(start.copy(), (Matrix.Rotation(a, 3, normal) @ t0).normalized(), rnd.uniform(*length), 0.0017)]
-        while stack:
-            p, d, rest, w = stack.pop()
-            prev = None
-            while rest > 0 and w > 0.00025:
-                if not clip(p):
-                    side = normal.cross(d).normalized()
-                    pair = (bm.verts.new(p + side * w / 2 + normal * lift), bm.verts.new(p - side * w / 2 + normal * lift))
-                    if prev is not None:
-                        f = bm.faces.new((prev[0], prev[1], pair[1], pair[0]))
-                        if f.normal.dot(normal) < 0:
-                            f.normal_flip()
-                    prev = pair
-                else:
-                    prev = None
-                d = (Matrix.Rotation(rnd.uniform(-0.45, 0.45), 3, normal) @ d).normalized()
-                p = p + d * 0.004
-                rest -= 0.004
-                w *= 0.99
-                if rnd.random() < 0.04 and w > 0.0005:
-                    stack.append((p.copy(), (Matrix.Rotation(rnd.choice((-1, 1)) * rnd.uniform(0.5, 1.0), 3, normal) @ d)
-                                  .normalized(), rest * 0.6, w * 0.7))
+    """Jagged cracks on a flat surface (shared generator, see cracks.py; same look as edit 019)."""
+    K.star(bm, rnd, start, normal, branches, length, 0.0017, clip=clip, lift=lift)
 
 
 def chip_mesh(name, rnd, r0, r1, mat):

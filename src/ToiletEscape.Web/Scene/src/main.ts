@@ -1077,13 +1077,18 @@ class ToiletViewer {
   }
 
   private interactableAt(x: number, y: number): Node | null {
-    const hit = this.scene.pick(x, y, (m) => m.isPickable && m.isEnabled() && m.isVisible);
-    let n: Node | null = hit?.pickedMesh ?? null;
-    while (n && n !== this.root) {
-      if (extrasOf(n)?.["interactable"]) return n;
-      n = n.parent;
-    }
-    return null;
+    const usable = (m: AbstractMesh) => m.isPickable && m.isEnabled() && m.isVisible;
+    // Water is clear: things lying in it can be reached through the surface. Only where nothing
+    // interactable lies under it does the click go to the water itself (bailing).
+    const under = this.scene.pick(x, y, (m) => usable(m) && !this.isWater(m));
+    const below = this.interactableOf(under?.pickedMesh ?? null);
+    if (below) return below;
+    const hit = this.scene.pick(x, y, usable);
+    return this.interactableOf(hit?.pickedMesh ?? null);
+  }
+
+  private isWater(m: AbstractMesh): boolean {
+    return extrasOf(this.interactableOf(m))?.["interactable"] === "floor_water";
   }
 
   private refreshHighlight() {
@@ -1133,7 +1138,7 @@ class ToiletViewer {
       // visible = nothing else in front of it
       const d = c.subtract(eye);
       const hit = this.scene.pickWithRay(new Ray(eye, d.normalizeToNew(), d.length() + 0.01),
-        (x) => x.isPickable && x.isEnabled() && x.isVisible);
+        (x) => x.isPickable && x.isEnabled() && x.isVisible && (this.isWater(x) ? id === "floor_water" : true));
       if (hit?.pickedMesh && this.interactableOf(hit.pickedMesh) !== owner &&
           String(extrasOf(this.interactableOf(hit.pickedMesh))?.["interactable"]) !== id) continue;
       found.set(id, { node: owner, x: p.x });

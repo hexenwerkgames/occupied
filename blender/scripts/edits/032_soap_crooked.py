@@ -20,7 +20,7 @@ import common as C  # noqa: E402
 from mathutils import Matrix, Vector  # noqa: E402
 
 ANGLE_DEG = -30                # long side towards the basin cut-out (which lies to the front-left here)
-CENTRE_XY = (1.246, 0.571)     # free rim between tap and the rounded corner, clear of the squarer basin (039)
+CENTRE_XY = (1.246, 0.562)     # free rim between tap and the rounded corner, clear of the squarer basin (039)
 
 
 def centre(o):

@@ -192,7 +192,11 @@ Edit 037: WC prozedural neu gebaut (Schüssel, Sitz, Deckel, Wasser): D-Form im 
 
 Edit 038: Schmutziger Urinring (`PlungerRing`, Decal mit gepackter Textur) auf dem Boden unter dem Pümpel, sichtbar sobald er abgezogen ist.
 
-Edit 039: Waschbecken-Innenform eckiger (Superellipse statt Ellipse, vorne stärker als an der Hahnseite), Mitte und untere Wand unverändert, damit die Spiegelscherben weiter aufliegen. Seife (032) dafür leicht in die Ecke versetzt; 019 (Risse, Chunk) und 023 (Beckenbruch) danach neu gelaufen.
+Edit 039: Waschbecken prozedural neu gebaut: Innenform eckiger (Superellipse statt Ellipse, vorne stärker als an der Hahnseite), Höhenprofil des alten Beckens übernommen (Mitte und untere Wand unverändert, damit die Spiegelscherben weiter aufliegen), Innenkante mit Viertelkreis gerundet (12 mm, vorne wo der Rand schmal ist weniger). Seife (032) dafür leicht versetzt; 019 (Risse, Chunk) und 023 (Beckenbruch) danach neu gelaufen. Die Beckenrisse gehen jetzt von der Bruchkante der Absplitterung aus (zackiger Ring als Zentrum).
+
+Edit 041: Seife ohne Schattierungskanten (Bevel mit Harden Normals, 4 Segmente) für `Soap`, `SoapShot_Soap`, `Soap_SinkFall`.
+
+Edit 040 + `blender/scripts/cracks.py`: Risse zackig wie splitternde Keramik (gerade Teilstücke, scharfe Knicke, Abzweige an Knicken) statt organischer Random-Walk. Gemeinsamer Generator für 019 (Waschbecken, Boden), 021 (Fliesen-Einschläge), 036 (Putz um die Seife, längere Teilstücke, weniger Abzweige); 040 tauscht nur die Meshes von `SoapShot_Crack_*` aus, damit 021 nicht neu laufen muss. 019 wertet den Aufprall jetzt mit stummgeschalteter `SinkBreak`-Spur aus (war von 023 abhängig) und meidet Treffer unter der Seife.
 
 Ende in zwei Screens: zuerst Ergebnis (Tür offen / Ertrunken) mit „Weiter“ (JSON `next`), dann Hausmeister-Protokoll mit „Nochmal“.
 

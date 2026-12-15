@@ -11,6 +11,7 @@ Edit 036: the cracks around the soap stuck in the south wall grow with every pul
   the outline of the soap where it enters the wall and runs mostly towards the plaster patch that falls on
   pull 10 (edit 030), clipped to that patch.
 - PlasterCrack_1 / _2 (edit 030): removed, replaced by the stages.
+Cracks are jagged (straight runs, sharp kinks; parameters from cracks.py).
 Idempotent: rebuilds its own objects. Re-run after 021 and 030 (both rebuild the parts this script changes).
 
 Run once:
@@ -25,6 +26,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import common as C  # noqa: E402
 import rb_sim as R  # noqa: E402
+import cracks as K  # noqa: E402
 
 bpy = C.bpy
 import bmesh  # noqa: E402
@@ -98,22 +100,35 @@ def grow_network(c, section, poly, rnd):
     to_patch = (CENTRE - c).normalized()
 
     def walk(p, d, t0, max_len, depth):
+        """Jagged like split plaster: straight runs, sharp kinks, heading kept near the base direction."""
         path = [(p.copy(), t0)]
-        t = t0
+        t, base, theta = t0, d.copy(), 0.0
         while t - t0 < max_len:
-            d = (Matrix.Rotation(rnd.uniform(-0.35, 0.35), 2) @ d).normalized()
-            if not R.point_in_poly(p + d * STEP, poly):
-                # at the patch edge the crack turns inwards instead of stopping: every pull adds length
-                inward = (CENTRE - p).normalized()
-                d = (d * 0.3 + inward * 0.7).normalized()
+            side = -1 if theta > 0 else 1
+            if rnd.random() < 0.3:
+                side = -side
+            theta = max(-K.MAX_DEV, min(K.MAX_DEV, theta * 0.3 + side * rnd.uniform(*K.TURN)))
+            d = (Matrix.Rotation(theta, 2) @ base).normalized()
+            run = rnd.uniform(*K.RUN) * 1.5          # plaster: longer straight runs than ceramic
+            stop = False
+            for _ in range(max(1, round(run / STEP))):
                 if not R.point_in_poly(p + d * STEP, poly):
+                    # at the patch edge the crack turns inwards instead of stopping: every pull adds length
+                    inward = (CENTRE - p).normalized()
+                    base = (base * 0.3 + inward * 0.7).normalized()
+                    d, theta = base.copy(), 0.0
+                    if not R.point_in_poly(p + d * STEP, poly):
+                        stop = True
+                        break
+                p = p + d * STEP
+                t += STEP
+                path.append((p.copy(), t))
+                if t - t0 >= max_len:
                     break
-            p = p + d * STEP
-            t += STEP
-            path.append((p.copy(), t))
-            if depth < 2 and t - t0 > 0.02 and rnd.random() < 0.05:
-                side = rnd.choice((-1, 1))
-                bd = (Matrix.Rotation(side * rnd.uniform(0.5, 0.9), 2) @ d).normalized()
+            if stop:
+                break
+            if depth < 1 and t - t0 > 0.03 and rnd.random() < 0.14:
+                bd = (Matrix.Rotation(rnd.choice((-1, 1)) * rnd.uniform(0.55, 1.1), 2) @ d).normalized()
                 walk(p.copy(), bd, t, max_len * rnd.uniform(0.25, 0.45), depth + 1)
         paths.append(path)
 

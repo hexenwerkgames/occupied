@@ -21,6 +21,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import common as C  # noqa: E402
+import cracks as K  # noqa: E402
 
 bpy = C.bpy
 import bmesh  # noqa: E402
@@ -125,36 +126,28 @@ def visible_contact(hits, clearance, prefer=None):
 
 
 def crack_ribbons(bm, start, normal, rnd, project=None, branches=5, length=(0.05, 0.11), clip=None):
-    """Random-walk cracks on a surface; project(p) -> (point, normal) keeps them on curved surfaces."""
-    t0 = normal.orthogonal().normalized()
-    for b in range(branches):
-        a = 2 * math.pi * b / branches + rnd.uniform(-0.4, 0.4)
-        stack = [(start.copy(), (Matrix.Rotation(a, 3, normal) @ t0).normalized(), rnd.uniform(*length), 0.0019)]
-        while stack:
-            p, d, rest, w = stack.pop()
-            n = normal
-            prev_l = prev_r = None
-            step = 0.004
-            while rest > 0 and w > 0.00025:
-                if clip is None or not clip(p):
-                    side = n.cross(d).normalized()
-                    lift = n * 0.0004
-                    l, r = bm.verts.new(p + side * w / 2 + lift), bm.verts.new(p - side * w / 2 + lift)
-                    if prev_l is not None:
-                        bm.faces.new((prev_l, prev_r, r, l))
-                    prev_l, prev_r = l, r
-                else:
-                    prev_l = prev_r = None
-                d = (Matrix.Rotation(rnd.uniform(-0.45, 0.45), 3, n) @ d).normalized()
-                p = p + d * step
-                if project:
-                    p, n = project(p)
-                    d = (d - n * d.dot(n)).normalized()
-                rest -= step
-                w *= 0.988
-                if rnd.random() < 0.035 and w > 0.0005:
-                    stack.append((p.copy(), (Matrix.Rotation(rnd.choice((-1, 1)) * rnd.uniform(0.5, 1.0), 3, n) @ d)
-                                  .normalized(), rest * 0.6, w * 0.7))
+    """Jagged cracks like split ceramic (shared generator, see cracks.py); project keeps them on curved surfaces."""
+    K.star(bm, rnd, start, normal, branches, length, 0.0019, clip=clip, project=project)
+
+
+def chunk_seam(chunk, cutter_bvh, sink_bvh, p, n, tol=0.0009):
+    """Break line of the chunk on the sink surface: [(point, radius in the tangent plane)], sorted round p."""
+    u = n.orthogonal().normalized()
+    w = n.cross(u)
+    pts = []
+    for v in chunk.data.vertices:
+        q = chunk.matrix_world @ v.co
+        if cutter_bvh.find_nearest(q)[3] < tol and sink_bvh.find_nearest(q)[3] < tol:
+            d = q - p
+            pts.append((math.atan2(d.dot(w), d.dot(u)), q, (d - n * d.dot(n)).length))
+    pts.sort(key=lambda t: t[0])
+    res, last = [], None
+    for _, q, r in pts:                       # thin out to ~2.5 mm spacing
+        if last is None or (q - last).length > 0.0025:
+            res.append((q, r))
+            last = q
+    C.log("chunk seam points", len(res))
+    return res if len(res) >= 6 else []
 
 
 def new_obj(name, bm, mat, coll="Props"):
@@ -200,10 +193,22 @@ def main():
     rnd = random.Random(19)
     crack_mat = material("M_Crack", (0.05, 0.05, 0.05), 0.8)
     bvh = world_bvh(sink)
+    # only the mirror fall counts: edit 023's later 'SinkBreak' track would move the debris at the end frame
+    muted = [t for o in bpy.data.objects if o.animation_data for t in o.animation_data.nla_tracks
+             if t.name == "SinkBreak" and not t.mute]
+    for t in muted:
+        t.mute = True
     sink_hits, floor_hits = find_contacts(bvh)
     sink_top = max((sink.matrix_world @ v.co).z for v in sink.data.vertices)
-    sink_hit = visible_contact(sink_hits, 0.07, prefer=lambda h: h[1].z > sink_top - 0.02)   # on the rim
+    soap = bpy.data.objects.get("Soap")
+    soap_xy = (sum((soap.matrix_world @ v.co for v in soap.data.vertices), Vector()) / len(soap.data.vertices)).xy \
+        if soap else Vector((9.0, 9.0))
+    # on the rim, and not where the soap lies (the chunk would break out under it)
+    sink_hit = visible_contact(sink_hits, 0.07, prefer=lambda h: h[1].z > sink_top - 0.02
+                               and (h[1].xy - soap_xy).length > 0.065)
     floor_hit = visible_contact(floor_hits, 0.09)
+    for t in muted:
+        t.mute = False
     fps = bpy.context.scene.render.fps / bpy.context.scene.render.fps_base
     C.log("fps", fps, "sink contact", sink_hit and (sink_hit[0], tuple(round(x, 3) for x in sink_hit[1]), sink_hit[3]),
           "floor contact", floor_hit and (floor_hit[0], tuple(round(x, 3) for x in floor_hit[1])))
@@ -219,6 +224,7 @@ def main():
     chunk.matrix_world = sink.matrix_world.copy()
     boolean(chunk, cutter, "INTERSECT")
     boolean(sink, cutter, "DIFFERENCE")
+    seam = chunk_seam(chunk, world_bvh(cutter), bvh, p, n)
     bpy.data.objects.remove(cutter, do_unlink=True)
     for o in (sink, chunk):
         me = o.data
@@ -232,8 +238,34 @@ def main():
         return hit[0], hit[1].normalized()
 
     bm = bmesh.new()
-    crack_ribbons(bm, p, n, rnd, project=project, branches=5, length=(0.22, 0.42),
-                  clip=lambda q: (q - centre).length < CHUNK_R * 0.8)
+    if seam:
+        # the break line round the chunk is the hub: a jagged closed crack, the others run out from it
+        ring = [(q, project(q)[1], 0.0021) for q, _ in seam]
+        K.ribbons(bm, [ring + ring[:1]])
+        u = n.orthogonal().normalized()
+        w = n.cross(u)
+        angs = sorted((math.atan2((q - p).dot(w), (q - p).dot(u)), r) for q, r in seam)
+
+        def seam_r(a):
+            for (a0, r0), (a1, r1) in zip(angs, angs[1:] + [(angs[0][0] + 2 * math.pi, angs[0][1])]):
+                if a0 <= a <= a1 or a0 <= a + 2 * math.pi <= a1:
+                    aa = a if a0 <= a <= a1 else a + 2 * math.pi
+                    return r0 + (r1 - r0) * (aa - a0) / max(a1 - a0, 1e-9)
+            return angs[0][1]
+
+        def clip(q):
+            d = q - p
+            d = d - n * d.dot(n)
+            return d.length < seam_r(math.atan2(d.dot(w), d.dot(u))) - 0.0008
+    else:
+        def clip(q):
+            return (q - centre).length < CHUNK_R * 0.8
+    state = rnd.getstate()
+    K.star(bm, rnd, p, n, 5, (0.22, 0.42), 0.0024, clip=clip, project=project, branch_p=0.15)
+    # keep the floor cracks as approved: advance the random stream exactly as the earlier sink cracks did
+    rnd.setstate(state)
+    # (the random use of star() depends only on lengths, widths and branching, not on clip or projection)
+    K.star(bmesh.new(), rnd, p, n, 5, (0.22, 0.42), 0.0019, project=project)
     cracks = new_obj("Sink_Cracks", bm, crack_mat)
     cracks["interactable"] = "sink"
     cracks["initially_hidden"] = True
