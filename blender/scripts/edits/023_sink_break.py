@@ -6,6 +6,8 @@ Replaces edit 019's small rim chunk (Sink_Chunk / Sink_ChunkFloor are removed, S
 - Sink_Broken / Sink_BrokenCracks (initially_hidden): what stays on the wall.
 - SinkBreak_Frag_N (initially_hidden): the piece, glued from fragments that tear apart on impact; the crack
   ribbons that lay on it ride along (second material).
+- Soap_SinkFall (initially_hidden, interactable 'soap'): copy of the soap on the rim (edit 032 put it on the
+  part that breaks off); it falls with the piece. The runtime swaps it in only if the soap is still there.
 - Mirror shards lying in the basin (end of 'MirrorFall') lose their support and fall too: they get a
   second NLA track 'SinkBreak' (their 'MirrorFall' track is muted during the simulation only).
 After the bake the rigid body world is removed. Prints the floor impact time (runtime watch delay).
@@ -35,7 +37,7 @@ CERAMIC_DENSITY = 2300.0
 SHARD_LIFT = 0.003
 GLUE = 1.2              # breaking impulse between fragments (tuned: survive the tip, tear on the floor)
 rnd = random.Random(23)
-SEED = int(C.ARGS[0]) if C.ARGS and C.ARGS[0].isdigit() else 27   # chosen: nothing at the brush, nothing hanging
+SEED = int(C.ARGS[0]) if C.ARGS and C.ARGS[0].isdigit() else 5    # chosen: nothing at the brush, nothing hanging
 kick_rnd = random.Random(SEED)       # only the snap varies with the seed, the cut stays the same
 # brush + holder column: nothing may come to rest on it or lean against it (the brush can be taken)
 BRUSH_XY, BRUSH_R, BRUSH_TOP = Vector((1.18, 1.0)), 0.06, 0.76
@@ -45,6 +47,7 @@ BREAK_FROM, BREAK_TO = (0.93, 0.50), (1.32, 0.455)
 FRAG_X = (1.065, 1.19)   # two jagged cuts across the piece -> three fragments
 Y_OUT, X_LO, X_HI = 0.70, 0.90, 1.36
 
+ALL_LAYERS = tuple(range(20))
 COLLIDERS = {
     "Floor": "BOX", "Wall_East": "BOX", "Wall_North": "BOX", "PreWall": "BOX", "Wall_South": "BOX",
     "Sink_Siphon": "CONVEX_HULL", "Sink_SiphonOut": "CONVEX_HULL", "AngleValve": "CONVEX_HULL",
@@ -56,7 +59,7 @@ COLLIDERS = {
 def remove_own():
     for o in list(bpy.data.objects):
         if o.name.startswith((PREFIX, "RBC_", "CUT_")) or o.name in ("Sink_Broken", "Sink_BrokenCracks", "Sink_Chunk",
-                                                                      "Sink_ChunkFloor"):
+                                                                      "Sink_ChunkFloor", "Soap_SinkFall"):
             bpy.data.objects.remove(o, do_unlink=True)
     for o in bpy.data.objects:
         R.remove_track(o, TRACK)
@@ -176,6 +179,19 @@ def main():
         o.matrix_world = Matrix.Translation((0, 0, SHARD_LIFT)) @ m   # no start overlap: would shoot them away
     C.log("shards in the basin:", [o.name for o, _ in shards])
 
+    src = C.obj("Soap")
+    soap = src.copy()
+    soap.animation_data_clear()
+    for k in list(soap.keys()):
+        del soap[k]
+    soap.name = "Soap_SinkFall"
+    for c in src.users_collection:
+        c.objects.link(soap)
+    soap["interactable"] = "soap"
+    soap["initially_hidden"] = True
+    soap.rotation_mode = "QUATERNION"
+    soap.matrix_world = Matrix.Translation((0, 0, 0.001)) @ src.matrix_world
+
     old_end = sc.frame_end
     coll, cons = R.setup_world(FRAMES)
     sc.frame_start, sc.frame_end = 1, FRAMES
@@ -185,18 +201,32 @@ def main():
         o = bpy.data.objects.get(name)
         if o is None:
             continue
-        R.add_body(o, coll, "PASSIVE", shape, friction=0.6, bounce=0.1)
+        R.add_body(o, coll, "PASSIVE", shape, friction=0.6, bounce=0.1, cl=ALL_LAYERS)
         statics.append(o)
-    R.add_body(broken, coll, "PASSIVE", "MESH", friction=0.6, bounce=0.1)
+    # the part left on the wall only carries the shards: the fragments share its cut faces, and touching
+    # it at the start pushes them away - they just drop
+    R.add_body(broken, coll, "PASSIVE", "MESH", friction=0.6, bounce=0.1, cl=(1,))
     statics.append(broken)
     bpy.ops.mesh.primitive_cylinder_add(radius=BRUSH_R, depth=BRUSH_TOP, location=(BRUSH_XY.x, BRUSH_XY.y, BRUSH_TOP / 2))
     keep_out = bpy.context.active_object
     keep_out.name = "CUT_BrushKeepOut"
-    R.add_body(keep_out, coll, "PASSIVE", "CONVEX_HULL", friction=0.2, bounce=0.2)
+    R.add_body(keep_out, coll, "PASSIVE", "CONVEX_HULL", friction=0.2, bounce=0.2, cl=ALL_LAYERS)
+    # layer 0: room + fragments (they stack), layer 1: the part left on the wall + shards. Fragments must not
+    # touch the wall part: they share its cut faces and would be shot across the room
+    frag_layers = ()
     for f in frags:
-        R.add_body(f, coll, "ACTIVE", "CONVEX_HULL", mass=mass_of(f), friction=0.55, bounce=0.12, margin=0.001)
+        R.add_body(f, coll, "ACTIVE", "CONVEX_HULL", mass=mass_of(f), friction=0.8, bounce=0.02, margin=0.001,
+                   cl=(0,))
+        f.rigid_body.linear_damping = 0.35
+        f.rigid_body.angular_damping = 0.7
+    # dry, cracked soap: grips and does not slide across the floor
+    R.add_body(soap, coll, "ACTIVE", "BOX", mass=0.11, friction=1.0, bounce=0.0, margin=0.0005,
+               cl=(0, 1) + frag_layers)
+    soap.rigid_body.linear_damping = 0.6
+    soap.rigid_body.angular_damping = 0.9
     for o, _ in shards:
-        R.add_body(o, coll, "ACTIVE", "CONVEX_HULL", mass=0.12, friction=0.7, bounce=0.02, margin=0.0005)
+        R.add_body(o, coll, "ACTIVE", "CONVEX_HULL", mass=0.12, friction=0.7, bounce=0.02, margin=0.0005,
+                   cl=(0, 1) + frag_layers)
         o.rigid_body.linear_damping = 0.3
         o.rigid_body.angular_damping = 0.5
     for i in range(len(frags)):
@@ -204,11 +234,12 @@ def main():
             R.glue(frags[i], frags[j], GLUE * rnd.uniform(0.8, 1.2), cons)
     # snap: the piece tips about the break line, its free edge going down
     pivot = Vector(((BREAK_FROM[0] + BREAK_TO[0]) / 2, (BREAK_FROM[1] + BREAK_TO[1]) / 2, 0.80))
-    R.kick(frags, pivot, Quaternion((1, 0, 0), math.radians(-kick_rnd.uniform(5, 10))) @
-           Quaternion((0, 0, 1), math.radians(kick_rnd.uniform(-6, 6))),
-           Vector((kick_rnd.uniform(-0.004, 0.004), 0.002, -0.006)))
+    # the piece just drops (a hint of tilt so it does not land perfectly flat): no throw, no tipping over
+    R.kick(frags, pivot, Quaternion((1, 0, 0), math.radians(-kick_rnd.uniform(0.3, 1.0))) @
+           Quaternion((0, 0, 1), math.radians(kick_rnd.uniform(-1, 1))),
+           Vector((0.0, 0.0, -0.002)))
 
-    bodies = frags + [o for o, _ in shards]
+    bodies = frags + [o for o, _ in shards] + [soap]
     poses = R.bake(bodies, FRAMES)
     C.log("frozen frames:", R.freeze_jitter(poses))
     last = R.settle_frame(poses, FRAMES)
@@ -237,12 +268,14 @@ def main():
         if near or (min(p.z for p in pts) > 0.03 and not in_basin):
             bad.append(o.name)
     C.log("seed", SEED, "at the brush / hanging:", bad)
-    R.remove_world(frags, coll, cons)
+    R.remove_world(frags + [soap], coll, cons)
     bpy.data.objects.remove(keep_out, do_unlink=True)
     for o in statics:
         assert o.rigid_body is None, o.name
     for f in frags:
         R.key_track(f, poses[f.name], last, TRACK)
+    R.key_track(soap, poses[soap.name], last, TRACK)
+    R.log_pose(soap.name, poses[soap.name][last - 1])
     for o, m in shards:
         for t in o.animation_data.nla_tracks:
             t.mute = False

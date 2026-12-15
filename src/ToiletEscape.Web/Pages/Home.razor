@@ -57,21 +57,36 @@
 
     @if (shownEnding is { } e)
     {
+        var lines = EndingReport(e).ToList();
         <div class="ending">
-            <div class="ending-card">
-                <h1>@e.Title</h1>
-                <p class="ending-text">@e.Text</p>
-                @if (EndingReport(e).ToList() is { Count: > 0 } lines)
-                {
-                    <h2>@e.ReportTitle</h2>
+            @* screen 1: outcome (door open / drowned); screen 2: the caretaker's report, then restart *@
+            @if (!endingReportShown)
+            {
+                <div class="ending-card" @key="1">
+                    <h1>@e.Title</h1>
+                    <p class="ending-text">@e.Text</p>
+                    @if (lines.Count > 0)
+                    {
+                        <button class="ending-restart" @onclick="() => endingReportShown = true">@e.Next</button>
+                    }
+                    else
+                    {
+                        <button class="ending-restart" @onclick="Restart">@e.Restart</button>
+                    }
+                </div>
+            }
+            else
+            {
+                <div class="ending-card ending-report" @key="2">
+                    <h1>@e.ReportTitle</h1>
                     <ul>@foreach (var l in lines) { <li>@l</li> }</ul>
-                }
-                @if (!string.IsNullOrEmpty(e.Footer))
-                {
-                    <p class="ending-footer">@e.Footer</p>
-                }
-                <button class="ending-restart" @onclick="Restart">@e.Restart</button>
-            </div>
+                    @if (!string.IsNullOrEmpty(e.Footer))
+                    {
+                        <p class="ending-footer">@e.Footer</p>
+                    }
+                    <button class="ending-restart" @onclick="Restart">@e.Restart</button>
+                </div>
+            }
         </div>
     }
 
@@ -134,9 +149,16 @@
             @foreach (var id in game.Inventory)
             {
                 var item = interactions.ItemFor(id);
-                <button class="slot @(id == selectedItem ? "active" : null)" @key="id" title="@item.Name" @onclick="() => ShowItem(id)">
-                    <span class="slot-icon">@(item.Icon ?? item.Name[..1])</span>
-                    <span class="slot-name">@item.Name</span>
+                @* name only in the dialog on click/tap; aria-label keeps it for screen readers *@
+                <button class="slot @(id == selectedItem ? "active" : null)" @key="id" aria-label="@item.Name" @onclick="() => ShowItem(id)">
+                    @if (item.Icon is { } icon && icon.EndsWith(".png"))
+                    {
+                        <img class="slot-img" src="@icon" alt="" draggable="false" />
+                    }
+                    else
+                    {
+                        <span class="slot-icon">@(item.Icon ?? item.Name[..1])</span>
+                    }
                 </button>
             }
         </div>
@@ -412,8 +434,21 @@
 
     private async Task ApplyVisual(string id, string? state, bool animate)
     {
-        if (module is null || interactions.VisualFor(id, state) is not { } visual) return;
-        await module.InvokeVoidAsync("applyVisual", visual, animate);
+        if (module is not null && interactions.VisualFor(id, state) is { } visual)
+            await module.InvokeVoidAsync("applyVisual", visual, animate);
+        if (animate) await React(id);
+    }
+
+    /// <summary>Fires the reactions (InteractionBook.Reactions) triggered by the change of one state.</summary>
+    private async Task React(string changedId)
+    {
+        foreach (var r in interactions.Reactions)
+        {
+            if (r.When is null || !r.When.ContainsKey(changedId)) continue;
+            if (!r.When.All(c => game.Matches(c.Key, c.Value)) || !r.OfferedAt(currentViewpoint, game)) continue;
+            foreach (var changed in game.Apply(r)) await ApplyVisual(changed, game.Get(changed), animate: true);
+            if (r.Visual is not null && module is not null) await module.InvokeVoidAsync("applyVisual", r.Visual, true);
+        }
     }
 
     // --- water ---------------------------------------------------------------
@@ -556,6 +591,7 @@
     // --- dialog ------------------------------------------------------------
 
     private Ending? shownEnding;
+    private bool endingReportShown;
     private double danger;   // 0..1: water close to the eyes
     private const double StandingEye = 1.6;    // eye height standing on the floor (VP_Center)
     private const double BailMetres = 0.12;    // one "bail" action: half an hour of scooping with the mug

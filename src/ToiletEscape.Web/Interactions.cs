@@ -40,13 +40,15 @@ public sealed record EndingLine(
     [property: JsonPropertyName("if")] Dictionary<string, string>? If = null,
     [property: JsonPropertyName("text")] string Text = "");
 
-/// <summary>Win screen: title, text, a damage report built from the final states, footer.</summary>
+/// <summary>End of the game in two screens: outcome (title, text), then the damage report built from the
+/// final states (report title, lines, footer) with the restart button.</summary>
 public sealed record Ending(
     [property: JsonPropertyName("title")] string Title = "",
     [property: JsonPropertyName("text")] string Text = "",
     [property: JsonPropertyName("report_title")] string ReportTitle = "",
     [property: JsonPropertyName("report")] EndingLine[]? Report = null,
     [property: JsonPropertyName("footer")] string Footer = "",
+    [property: JsonPropertyName("next")] string Next = "Weiter",
     [property: JsonPropertyName("restart")] string Restart = "Nochmal");
 
 /// <summary>One entry of an object's action menu: conditions, effects, response.</summary>
@@ -63,7 +65,8 @@ public sealed record ObjectAction(
     [property: JsonPropertyName("set")] Dictionary<string, string>? Set = null,
     [property: JsonPropertyName("give")] string[]? Give = null,
     [property: JsonPropertyName("take")] string[]? Take = null,
-    [property: JsonPropertyName("visual")] VisualSpec? Visual = null)
+    [property: JsonPropertyName("visual")] VisualSpec? Visual = null,
+    [property: JsonPropertyName("when")] Dictionary<string, string>? When = null)
 {
     public bool OfferedAt(string viewpoint, GameState state) =>
         (OnlyAt is null || OnlyAt.Contains(viewpoint)) &&
@@ -131,6 +134,10 @@ public sealed class InteractionBook
     /// sink breaking further. The first entry whose conditions hold is applied after the action.</summary>
     [JsonPropertyName("touch")] public Dictionary<string, ObjectAction[]> Touch { get; init; } = [];
     [JsonPropertyName("actions")] public Dictionary<string, ObjectAction[]> Actions { get; init; } = [];
+    /// <summary>Follow-up effects of state changes, whatever caused them: an entry fires when one of its
+    /// 'when' states has just changed to the given value and its 'if' conditions hold (e.g. the soap
+    /// falls with the sink if it was still lying on it).</summary>
+    [JsonPropertyName("reactions")] public ObjectAction[] Reactions { get; init; } = [];
 
     public static InteractionBook Empty { get; } = new();
 

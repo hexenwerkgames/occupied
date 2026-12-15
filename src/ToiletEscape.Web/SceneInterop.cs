@@ -59,7 +59,8 @@ public static class RoomRules
         ["mirror_shard"] = "Spiegelscherbe",
         ["spring_rod"] = "Federstange",
         ["floor_water"] = "Pfütze",
-        ["paper_holder_fallen"] = "Abgerissener Halter",
+        ["paper_holder_fallen"] = "Halterstück",
+        ["paper_holder_rest"] = "Halterrest",
         ["wall_holes"] = "Dübellöcher",
     };
 

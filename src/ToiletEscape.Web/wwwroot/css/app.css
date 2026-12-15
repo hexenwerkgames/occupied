@@ -418,9 +418,8 @@ html, body {
     width: 64px;
     height: 64px;
     display: grid;
-    grid-template-rows: 1fr auto;
     place-items: center;
-    padding: 4px 2px 3px;
+    padding: 3px;
     border: 1px solid rgba(255, 255, 255, 0.2);
     border-radius: 10px;
     background: rgba(12, 12, 12, 0.6);
@@ -433,18 +432,19 @@ html, body {
     border-color: #e8c15a;
 }
 
+/* rendered item icons (blender/scripts/render_icons.py), transparent background */
+.slot-img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-drag: none;
+}
+
 .slot-icon {
     font-size: 1.6rem;
     line-height: 1;
-}
-
-.slot-name {
-    max-width: 60px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 0.65rem;
-    color: #ccc;
 }
 
 @keyframes slot-in {
@@ -468,6 +468,11 @@ html, body {
 }
 .ending-card h1 { margin: 0 0 1rem; font-size: 1.8rem; font-weight: 600; }
 .ending-card h2 { margin: 1.4rem 0 0.4rem; font-size: 1rem; font-weight: 600; color: #c9b27a; }
+.ending-card { animation: ending-card-in 0.6s ease-out both; }
+@keyframes ending-card-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+/* the report: a typed-up form, title in the accent colour */
+.ending-report h1 { font-size: 1.15rem; color: #c9b27a; }
+.ending-report li { margin: 0.25rem 0; }
 .ending-text { white-space: pre-line; }
 .ending-card ul { margin: 0; padding-left: 1.2rem; }
 .ending-footer { margin-top: 1.4rem; color: #a9a59c; white-space: pre-line; }
