@@ -8,7 +8,7 @@
 import * as audio from "./audio";
 import {
   AbstractMesh, Color3, Material, MaterialDefines, MaterialPluginBase, Matrix, Mesh, MeshBuilder, PBRMaterial,
-  Quaternion, RegisterClass, Scene, UniformBuffer, Vector3, VertexData,
+  Quaternion, RegisterClass, Scene, StandardMaterial, UniformBuffer, Vector3, VertexData,
 } from "@babylonjs/core";
 
 const MAX_RIPPLES = 16;
@@ -17,6 +17,26 @@ const MAX_DROPS = 480;
 const MAX_SPLATS = 200;
 const SPLAT_LIFE = [9, 14];   // s until a wet spot on the floor has dried (it shrinks from the edge)
 const MAX_BUBBLES = 90;
+// bowl cross-section (half axis x, m) over height (world y), measured in Blender: the sinking surface shrinks
+const BOWL_R: [number, number][] = [[0.22, 0.075], [0.24, 0.089], [0.26, 0.1], [0.28, 0.109], [0.3, 0.116],
+                                    [0.32, 0.121], [0.335, 0.124], [0.365, 0.128], [0.396, 0.131]];
+const FLUSH_BOTTOM_Y = 0.245;   // a free flush draws the water down to here (the drain throat)
+
+function bowlRadius(y: number): number {
+  if (y <= BOWL_R[0][0]) return BOWL_R[0][1];
+  for (let i = 1; i < BOWL_R.length; i++) {
+    const [y1, r1] = BOWL_R[i], [y0, r0] = BOWL_R[i - 1];
+    if (y <= y1) return r0 + (r1 - r0) * (y - y0) / (y1 - y0);
+  }
+  return BOWL_R[BOWL_R.length - 1][1];
+}
+
+const smooth = (a: number, b: number, x: number) => {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+const FREE_FLUSH_SECONDS = 6.0;
 const MAX_STEP = 1 / 30;      // physics step cap: a stalled frame must not throw the drops away
 
 export type RippleKind = "wade" | "turn" | "reach" | "plunge" | "plop" | "stir" | "drop" | "bail";
@@ -43,6 +63,10 @@ class RippleGroup {
   hole = new Float32Array(4);
   // ... that only counts between these world heights (rx = 0: no hole)
   holeY = new Float32Array([1, 0, 0, 0]);
+  // flush vortex (toilet only): funnel centre x / z (world), radius, depth (m) ...
+  vortex = new Float32Array(4);
+  // ... and the sinking surface: drop (m), shrink towards the centre (1 = none), swirl phase, swirl strength
+  sink = new Float32Array([0, 1, 0, 0]);
   private next = 0;
 
   add(x: number, z: number, time: number, kind: RippleKind, scale = 1) {
@@ -60,6 +84,25 @@ float rippleHoleMask(vec3 wp) {
   if (rippleHole.z <= 0.0 || wp.y < rippleHoleY.x || wp.y > rippleHoleY.y) return 0.0;
   float e = length((wp.xz - rippleHole.xy) / rippleHole.zw);
   return 1.0 - smoothstep(0.85, 1.0, e);
+}
+
+// flush: a funnel over the drain plus spiral arms turning round it (0 when there is no vortex)
+float vortexH(vec2 p) {
+  if (rippleVortex.w <= 0.0 && rippleSink.w <= 0.0) return 0.0;
+  vec2 d = p - rippleVortex.xy;
+  float r = length(d) + 1e-4;
+  float R = rippleVortex.z;
+  float funnel = -rippleVortex.w * pow(max(0.0, 1.0 - r / R), 2.5);
+  float th = atan(d.y, d.x);
+  float env = smoothstep(0.0, 0.015, r) * (1.0 - smoothstep(R * 0.7, R * 1.5, r));
+  float spiral = rippleSink.w * 0.0035 * sin(4.0 * th + 75.0 * r - rippleSink.z) * env;
+  return funnel + spiral;
+}
+
+vec2 vortexGrad(vec2 p) {
+  const float e = 0.0025;
+  return vec2(vortexH(p + vec2(e, 0.0)) - vortexH(p - vec2(e, 0.0)),
+              vortexH(p + vec2(0.0, e)) - vortexH(p - vec2(0.0, e))) / (2.0 * e);
 }
 
 float waterRipple(vec2 p, out vec2 grad) {
@@ -98,7 +141,7 @@ class WaterRipplePlugin extends MaterialPluginBase {
   }
 
   override getUniforms() {
-    const decl = `uniform vec4 rippleA[${MAX_RIPPLES}];\nuniform vec4 rippleB[${MAX_RIPPLES}];\nuniform float rippleTime;\nuniform float rippleLift;\nuniform vec4 rippleHole;\nuniform vec4 rippleHoleY;`;
+    const decl = `uniform vec4 rippleA[${MAX_RIPPLES}];\nuniform vec4 rippleB[${MAX_RIPPLES}];\nuniform float rippleTime;\nuniform float rippleLift;\nuniform vec4 rippleHole;\nuniform vec4 rippleHoleY;\nuniform vec4 rippleVortex;\nuniform vec4 rippleSink;`;
     return {
       ubo: [
         { name: "rippleA", size: 4, type: "vec4", arraySize: MAX_RIPPLES },
@@ -107,6 +150,8 @@ class WaterRipplePlugin extends MaterialPluginBase {
         { name: "rippleLift", size: 1, type: "float" },
         { name: "rippleHole", size: 4, type: "vec4" },
         { name: "rippleHoleY", size: 4, type: "vec4" },
+        { name: "rippleVortex", size: 4, type: "vec4" },
+        { name: "rippleSink", size: 4, type: "vec4" },
       ],
       vertex: decl,
       fragment: decl,
@@ -122,6 +167,8 @@ class WaterRipplePlugin extends MaterialPluginBase {
     ubo.updateFloat("rippleLift", g.lift + g.extraLift);
     ubo.updateFloat4("rippleHole", g.hole[0], g.hole[1], g.hole[2], g.hole[3]);
     ubo.updateFloat4("rippleHoleY", g.holeY[0], g.holeY[1], 0, 0);
+    ubo.updateFloat4("rippleVortex", g.vortex[0], g.vortex[1], g.vortex[2], g.vortex[3]);
+    ubo.updateFloat4("rippleSink", g.sink[0], g.sink[1], g.sink[2], g.sink[3]);
   }
 
   override getCustomCode(shaderType: string): { [pointName: string]: string } | null {
@@ -129,8 +176,10 @@ class WaterRipplePlugin extends MaterialPluginBase {
       return {
         CUSTOM_VERTEX_DEFINITIONS: RIPPLE_FN,
         CUSTOM_VERTEX_UPDATE_POSITION: `
-          { vec2 rg; vec3 wp = (world * vec4(positionUpdated, 1.0)).xyz;
-            positionUpdated.y += (waterRipple(wp.xz, rg) + rippleLift) * (1.0 - rippleHoleMask(wp)); }`,
+          { positionUpdated.xz *= rippleSink.y;            // sinking: the bowl narrows further down
+            vec2 rg; vec3 wp = (world * vec4(positionUpdated, 1.0)).xyz;
+            positionUpdated.y += (waterRipple(wp.xz, rg) + rippleLift - rippleSink.x + vortexH(wp.xz))
+                                 * (1.0 - rippleHoleMask(wp)); }`,
       };
     }
     if (shaderType === "fragment") {
@@ -141,6 +190,7 @@ class WaterRipplePlugin extends MaterialPluginBase {
           // the bowl holds its own water, the flood must not show through it)
           if (rippleHoleMask(vPositionW) > 0.5) discard;
           { vec2 rg; waterRipple(vPositionW.xz, rg);
+            rg += vortexGrad(vPositionW.xz);
             float up = normalW.y >= 0.0 ? 1.0 : -1.0;
             normalW = normalize(normalW - up * vec3(rg.x, 0.0, rg.y)); }`,
       };
@@ -157,6 +207,8 @@ interface Drop {
   v: Vector3;
   size: number;
   alive: boolean;
+  floor?: number;   // dies below this height (lands in a basin instead of falling through it)
+  streak?: boolean; // fine spray: thin and long along its flight, never a round ball
 }
 
 export interface ToiletInfo {
@@ -167,6 +219,8 @@ export interface ToiletInfo {
   drain: Vector3 | null; // bottom of the bowl, where flush bubbles come up (world)
   bottomY: number;       // underside of the bowl (world)
   rimY: number;          // top of the rim: above it the flood and the bowl water are one
+  murk: number;          // 0 clear .. 1 opaque (dirty): bubbles only show just below the surface
+  colour: Color3 | null; // current water colour when dirty
 }
 
 export type FlushMode = "free" | "clogged" | "full" | "running" | "stop";
@@ -196,6 +250,7 @@ export class WaterFx {
   // wading / turning bookkeeping
   private bubbles: Bubble[] = [];
   private bubbleMesh: Mesh;
+  private bubbleMat: StandardMaterial;
   private bubbleMatrices = new Float32Array(16 * MAX_BUBBLES);
   // flush: mode, seconds since it started, next gulp; "running" = jammed flush, goes on until "stop"
   private flushMode: FlushMode | null = null;
@@ -240,13 +295,17 @@ export class WaterFx {
     // air bubbles in the bowl: bright, nearly clear spheres (one draw call)
     this.bubbleMesh = MeshBuilder.CreateIcoSphere("WaterBubbles", { radius: 1, subdivisions: 2 }, scene);
     this.bubbleMesh.isPickable = false;
-    const bm = new PBRMaterial("M_WaterBubble", scene);
-    bm.metallic = 0;
-    bm.roughness = 0.02;
-    bm.alpha = 0.3;
-    bm.albedoColor = new Color3(0.92, 0.95, 0.97);
-    bm.emissiveColor = new Color3(0.1, 0.11, 0.12);   // a faint silvery edge: air in water catches the light
+    // an air bubble: a barely-there body, what reads is the sharp glint of the ceiling light on it
+    // (a fresnel rim did not work on the tiny flattened instances: they filled in white)
+    const bm = new StandardMaterial("M_WaterBubble", scene);
+    bm.diffuseColor = new Color3(0.35, 0.37, 0.38);
+    bm.specularColor = new Color3(1, 1, 1);
+    bm.specularPower = 160;
+    bm.emissiveColor = new Color3(0, 0, 0);
+    bm.useSpecularOverAlpha = true;
+    bm.alpha = 0.14;
     this.bubbleMesh.material = bm;
+    this.bubbleMat = bm;
     this.bubbleMesh.thinInstanceSetBuffer("matrix", this.bubbleMatrices, 16, false);
     this.bubbleMesh.thinInstanceCount = 0;
     this.bubbleMesh.alwaysSelectAsActiveMesh = true;
@@ -318,7 +377,7 @@ export class WaterFx {
 
   /** Splash: count droplets from points round (x, z) at height y; up/out speed ranges in m/s. */
   splash(origin: Vector3, count: number, ring: number, up: [number, number], out: [number, number], color?: Color3,
-         size: [number, number] = [0.0025, 0.006]) {
+         size: [number, number] = [0.0025, 0.006], floor?: number, blobs = true) {
     if (color) {
       // a little lighter than the body of water: thin water is clearer
       Color3.LerpToRef(color, new Color3(0.85, 0.9, 0.95), 0.35, this.dropMat.albedoColor);
@@ -331,8 +390,9 @@ export class WaterFx {
       v.y = up[0] + Math.random() * (up[1] - up[0]);
       const free = this.drops.find((d) => !d.alive);
       // now and then a fat blob: that is what makes it look like a lot of water
-      const blob = Math.random() < 0.12 ? 1.9 : 1;
-      const drop = { p, v, size: blob * (size[0] + Math.random() * (size[1] - size[0])), alive: true };
+      const blob = blobs && Math.random() < 0.12 ? 1.9 : 1;
+      const drop = { p, v, size: blob * (size[0] + Math.random() * (size[1] - size[0])), alive: true, floor,
+                     streak: !blobs };
       if (free) Object.assign(free, drop);
       else if (this.drops.length < MAX_DROPS) this.drops.push(drop);
     }
@@ -398,12 +458,13 @@ export class WaterFx {
       return a < 0 || a > 1.5 ? h : h + 0.006 * Math.exp(-a * 4) * Math.sin(a * 22);
     }, 0);
     const mode = this.flushMode;
-    if (!mode || !toilet?.visible) { if (!mode) g.extraLift = 0; return; }
+    if (!mode || !toilet?.visible) { if (!mode) g.extraLift = 0; this.resetVortex(); return; }
     this.flushT += dt;
     const t = this.flushT;
-    const duration = { free: 3.2, clogged: 4.0, full: 4.0, running: Infinity, stop: 0 }[mode];
-    if (t > duration) { this.flushMode = null; return; }
+    const duration = { free: FREE_FLUSH_SECONDS, clogged: 4.0, full: 4.0, running: Infinity, stop: 0 }[mode];
+    if (t > duration) { this.flushMode = null; this.resetVortex(); return; }
     const c = toilet.centre, [rx, rz] = toilet.radii;
+    if (mode === "free") this.vortexStep(dt, t, toilet);
     // swirl: rings travelling round the bowl wall
     const swirl = mode === "free" ? 7 : mode === "running" ? 2.5 : 4;
     if (Math.random() < swirl * dt) {
@@ -428,10 +489,41 @@ export class WaterFx {
     if (mode === "full" && !this.spilled && t > 0.7) {
       this.spilled = true;
       const r = (rx + rz) * 0.55;
-      this.splash(new Vector3(c.x, toilet.rimY + 0.01, c.z), 70, r, [0.2, 0.7], [0.35, 0.9]);
-      this.splash(new Vector3(c.x, toilet.waterY, c.z), 25, 0.03, [0.6, 1.3], [0.1, 0.4]);
+      this.splash(new Vector3(c.x, toilet.rimY + 0.01, c.z), 70, r, [0.2, 0.7], [0.35, 0.9], toilet.colour ?? undefined);
+      this.splash(new Vector3(c.x, toilet.waterY, c.z), 25, 0.03, [0.6, 1.3], [0.1, 0.4], toilet.colour ?? undefined);
       this.ripple("toilet", c.x, c.z, "plop", 1.4);
     }
+  }
+
+  /**
+   * Free flush: a vortex forms over the drain and spins up, the surface is drawn down deep into the bowl
+   * (shrinking with the narrowing bowl), a last slurp, then the bowl slowly fills up again.
+   */
+  private vortexStep(dt: number, t: number, toilet: ToiletInfo) {
+    const g = this.group("toilet");
+    const spin = smooth(0.25, 1.1, t) * (1 - smooth(2.3, 3.4, t));          // vortex strength
+    const drain = smooth(0.6, 2.2, t) * (1 - smooth(2.8, FREE_FLUSH_SECONDS, t));   // how far down
+    const drop = Math.max(0, toilet.waterY - FLUSH_BOTTOM_Y) * drain;
+    const at = toilet.drain ?? toilet.centre;
+    // the funnel sits between surface centre and drain, a bit narrower as the bowl empties
+    const fx = toilet.centre.x + (at.x - toilet.centre.x) * 0.6, fz = toilet.centre.z + (at.z - toilet.centre.z) * 0.6;
+    g.vortex.set([fx, fz, Math.min(toilet.radii[0], toilet.radii[1]) * (0.95 - 0.3 * drain), 0.035 * spin]);
+    g.sink[0] = drop;
+    g.sink[1] = bowlRadius(toilet.waterY - drop) / bowlRadius(toilet.waterY);
+    g.sink[2] += dt * (2.5 + 9 * spin);                                      // spiral arms turn round
+    g.sink[3] = spin;
+    // refilling: water runs in from under the rim all round
+    if (t > 2.9 && Math.random() < 6 * dt) {
+      const a = Math.random() * Math.PI * 2, r = 0.85;
+      this.ripple("toilet", toilet.centre.x + Math.cos(a) * toilet.radii[0] * r * g.sink[1],
+                  toilet.centre.z + Math.sin(a) * toilet.radii[1] * r * g.sink[1], "stir", 0.8);
+    }
+  }
+
+  private resetVortex() {
+    const g = this.group("toilet");
+    g.vortex.fill(0);
+    g.sink.set([0, 1, 0, 0]);
   }
 
   private spawnBubbles(toilet: ToiletInfo, n: number, size: [number, number]) {
@@ -455,7 +547,16 @@ export class WaterFx {
   private updateBubbles(dt: number, toilet: ToiletInfo | null) {
     let n = 0;
     const tmp = new Matrix();
-    const surface = toilet ? toilet.waterY + this.group("toilet").lift + this.group("toilet").extraLift : -1;
+    const tg = this.group("toilet");
+    const surface = toilet ? toilet.waterY + tg.lift + tg.extraLift - tg.sink[0] : -1;
+    // murky water hides what is below: a bubble shows up only in the last few mm and takes the water's colour
+    // (drawn after the water surface, it would otherwise float above the brown)
+    const murk = toilet?.murk ?? 0;
+    const clear = new Color3(0.35, 0.37, 0.38);
+    if (murk > 0 && toilet?.colour) Color3.LerpToRef(clear, toilet.colour.scale(1.25), Math.min(1, murk * 1.1), this.bubbleMat.diffuseColor);
+    else this.bubbleMat.diffuseColor.copyFrom(clear);
+
+    const SHOW_DEPTH = 0.012;   // m below the surface where a bubble becomes visible in fully murky water
     for (const b of this.bubbles) {
       if (!b.alive) continue;
       b.phase += dt * 9;
@@ -471,7 +572,7 @@ export class WaterFx {
           const now = performance.now();
           if (now - this.lastPopSound > 70) { this.lastPopSound = now; audio.sfx("bubble_pop", 0.3 + b.r * 50); }
           if (b.r > 0.008 && Math.random() < 0.35) {
-            this.splash(new Vector3(b.p.x, surface, b.p.z), 2, 0.004, [0.3, 0.7], [0.02, 0.12], undefined,
+            this.splash(new Vector3(b.p.x, surface, b.p.z), 2, 0.004, [0.3, 0.7], [0.02, 0.12], toilet.colour ?? undefined,
                         [0.0015, 0.0025]);
           }
         }
@@ -479,7 +580,11 @@ export class WaterFx {
       }
       // flattened as they rise (a bubble is a wobbly lens, not a ball)
       const k = 1 + 0.15 * Math.sin(b.phase);
-      Matrix.ComposeToRef(new Vector3(b.r * k, b.r * 0.75 / k, b.r * k), Quaternion.Identity(), b.p, tmp);
+      const depth = surface - b.p.y;
+      const vis = 1 - murk * (1 - Math.min(1, Math.max(0, 1 - depth / SHOW_DEPTH)));
+      if (vis < 0.05) continue;
+      const r = b.r * vis;
+      Matrix.ComposeToRef(new Vector3(r * k, r * 0.75 / k, r * k), Quaternion.Identity(), b.p, tmp);
       tmp.copyToArray(this.bubbleMatrices, 16 * n++);
       if (n >= MAX_BUBBLES) break;
     }
@@ -647,6 +752,7 @@ export class WaterFx {
       d.v.y += GRAVITY * dt;
       d.p.addInPlace(d.v.scale(dt));
       // landing
+      if (d.floor !== undefined && d.v.y < 0 && d.p.y < d.floor) { d.alive = false; continue; }
       const inBowl = this.inSeparateBowl(d.p.x, d.p.z, toilet);
       if (inBowl && d.v.y < 0 && d.p.y < toilet!.waterY) {
         d.alive = false;
@@ -663,7 +769,7 @@ export class WaterFx {
       }
       // stretched along the velocity: falling water is a streak, not a ball
       const speed = d.v.length();
-      const stretch = 1 + Math.min(2.2, speed * 0.45);
+      const stretch = d.streak ? 2.5 + Math.min(4, speed * 1.2) : 1 + Math.min(2.2, speed * 0.45);
       const dir = speed > 1e-3 ? d.v.scale(1 / speed) : Vector3.Up();
       Quaternion.FromUnitVectorsToRef(Vector3.Up(), dir, q);
       Matrix.ComposeToRef(new Vector3(d.size, d.size * stretch, d.size), q, d.p, tmp);

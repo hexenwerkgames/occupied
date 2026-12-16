@@ -6,6 +6,7 @@
   },
 
   "event": {
+    "wet_ui": ["Super. Jetzt ist auch das Menü nass.\nWischen bringt nichts. Ich hab's versucht."],
     "light_off_timer": ["Hallo? Licht?\nSogar der Bewegungsmelder vergisst, dass ich hier bin."],
     "sink_almost_full": ["Das Becken ist gleich voll.\nVielleicht sollte ich … ach was."],
     "flood_ankles": ["Nasse Socken. Großartig.\nDas Wasser steht jetzt im ganzen Raum."],
@@ -123,8 +124,8 @@
       "Der bewegt sich keinen Millimeter."
     ],
     "vent_grille": [
-      "Ein Lüftungsgitter. Vier Schrauben.",
-      "Mit den Fingernägeln krieg ich die nicht auf."
+      "Ein Lüftungsgitter. Vier Schlitzschrauben.",
+      "Mit dem Fingernagel aufdrehen? Würde ich ja.\nAber die hab ich mir schon alle abgepult."
     ],
     "ceiling_lamp": [
       "Neonlicht mit Bewegungsmelder.\nWenn ich zu lange stillhalte, geht es aus."
@@ -148,6 +149,7 @@
     "paper_holder@ripped": ["Mittendurch gebrochen. Die eine Hälfte liegt am Boden, die andere steckt noch in der Wand.\nDas fällt bestimmt keinem auf."],
     "paper_holder_fallen": ["Ein Stück vom Halter, L-förmig. Der Arm ist noch heil. Vierkantrohr."],
     "paper_holder_rest": ["Die andere Hälfte vom Halter. Sitzt bombenfest in der Wand.\nNatürlich. Ausgerechnet die Dübel halten."],
+    "plaster_rubble": ["Putz. Bis eben hing der noch an der Wand.", "Ein Haufen Putzbrocken. Die Seife war's. Ich hab nur gezogen."],
     "brick_wall": ["Alte rote Backsteine. Älter als das ganze Büro.", "Kein Ausweg. Nur Ziegel."],
     "soap_wall": ["Die Seife steckt halb in der Wand. Wie ein Wurfpfeil.\nIch glaube, die bleibt jetzt da.",
                   "Hier wäscht sich jetzt erst recht niemand mehr die Hände."],

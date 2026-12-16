@@ -82,6 +82,10 @@
                 <div class="ending-card ending-report" @key="2">
                     <h1>@L.C(e.ReportTitle)</h1>
                     <ul>@foreach (var l in lines) { <li>@L.C(l)</li> }</ul>
+                    @if (DamagePercent() is { } pct)
+                    {
+                        <p class="ending-damage">@string.Format(L.C(interactions.Damage.Text), pct)</p>
+                    }
                     @if (!string.IsNullOrEmpty(e.Footer))
                     {
                         <p class="ending-footer">@L.C(e.Footer)</p>
@@ -227,7 +231,7 @@
     private CommentBook comments = CommentBook.Empty;
     private string? dialog;
     private int dialogId;
-    private readonly Queue<string> dialogPages = new();
+    private readonly Queue<(string Text, ObjectAction[] Steps)> dialogPages = new();
 
 #if DEBUG
     // Bypass the fingerprinted import map entry and the browser cache, so a fresh
@@ -467,12 +471,33 @@
                 break;
             case "goto" when action.Target is not null:
                 await GoTo(action.Target);
-                ShowDialog(JoinText(action.Text, touched));
+                ShowDialog(JoinText(action.Text, touched), action.Steps);
                 break;
             default:
-                ShowDialog(JoinText(action.Text, touched));
+                ShowDialog(JoinText(action.Text, touched), action.Steps);
                 break;
         }
+    }
+
+    /// <summary>A later effect of an action (see ObjectAction.Steps): states, sounds, visuals, a move.</summary>
+    private async Task RunStep(ObjectAction step)
+    {
+        foreach (var key in step.Sfx ?? []) Sfx(key);
+        foreach (var id in game.Apply(step)) await ApplyVisual(id, game.Get(id), animate: true);
+        if (step.Visual is not null && module is not null) await module.InvokeVoidAsync("applyVisual", step.Visual, true);
+        if (step.Do == "goto" && step.Target is not null) await GoTo(step.Target);
+        StateHasChanged();
+    }
+
+    private void RunSteps(ObjectAction[] steps)
+    {
+        foreach (var step in steps) _ = RunStep(step);
+    }
+
+    /// <summary>Dialog closed or replaced before all pages were read: the pending effects still happen.</summary>
+    private void FlushPendingSteps()
+    {
+        while (dialogPages.TryDequeue(out var page)) RunSteps(page.Steps);
     }
 
     /// <summary>Touch side effect of the object (see InteractionBook.Touch); returns its text.</summary>
@@ -633,6 +658,31 @@
         if (module is not null) await module.InvokeVoidAsync("setMotionSensor", motionSensor);
     }
 
+#if DEBUG
+    /// <summary>Test tools only (debug build): jump into a game situation - states, inventory, viewpoint.</summary>
+    [JSInvokable]
+    public async Task DebugSetup(Dictionary<string, string> states, string[] items, string? viewpoint)
+    {
+        foreach (var (id, value) in states)
+            if (game.Set(id, value)) await ApplyVisual(id, value, animate: false);
+        game.Apply(new ObjectAction("", Give: items));
+        if (viewpoint is not null) await GoTo(viewpoint);
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public void DebugEnding(bool gameOver, bool report)
+    {
+        shownEnding = null;
+        ShowEnding(gameOver ? interactions.GameOver : interactions.Ending);
+        endingReportShown = report;
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public string DebugState() => string.Join(";", game.All.Select(kv => $"{kv.Key}={kv.Value}"));
+#endif
+
     [JSInvokable]
     public Task OnViewpointChanged(string name)
     {
@@ -687,39 +737,63 @@
         (e.Report ?? []).Where(l => l.If is null || l.If.All(c => game.Matches(c.Key, c.Value)))
                                           .Select(l => l.Text);
 
+    /// <summary>Share of the possible damages done (0..100), or null when no damage list is defined.</summary>
+    private int? DamagePercent()
+    {
+        var items = interactions.Damage.Items ?? [];
+        if (items.Length == 0 || string.IsNullOrEmpty(interactions.Damage.Text)) return null;
+        var done = items.Count(i => i.If is not null && i.If.All(c => game.Matches(c.Key, c.Value)));
+        return (int)Math.Round(100.0 * done / items.Length);
+    }
+
     private void Restart() => Nav.NavigateTo(Nav.Uri, forceLoad: true);
 
     private const int DialogPageChars = 120;   // lines are packed into one page up to this length
 
     /// <summary>Shows a text as click-through pages (split at its line breaks); it stays until clicked away.</summary>
-    private void ShowDialog(string? text)
+    private void ShowDialog(string? text, ObjectAction[]? steps = null)
     {
+        FlushPendingSteps();
         text = L.C(text);
-        if (string.IsNullOrWhiteSpace(text) || shownEnding is not null) return;
-        dialogPages.Clear();
-        foreach (var page in Paginate(text)) dialogPages.Enqueue(page);
+        if (string.IsNullOrWhiteSpace(text) || shownEnding is not null)
+        {
+            RunSteps(steps ?? []);
+            return;
+        }
+        foreach (var page in Paginate(text, steps ?? [])) dialogPages.Enqueue(page);
         NextDialogPage();
     }
 
-    private static IEnumerable<string> Paginate(string text)
+    /// <summary>Lines packed into pages; a step's line always starts a new page, which carries the step.</summary>
+    private static IEnumerable<(string, ObjectAction[])> Paginate(string text, ObjectAction[] steps)
     {
+        var lines = text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var page = "";
-        foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        var pageSteps = new List<ObjectAction>();
+        for (var i = 0; i < lines.Length; i++)
         {
-            if (page.Length > 0 && page.Length + 1 + line.Length > DialogPageChars)
+            var at = steps.Where(s => s.AtLine == i || (i == lines.Length - 1 && s.AtLine > i)).ToArray();
+            if (page.Length > 0 && (at.Length > 0 || page.Length + 1 + lines[i].Length > DialogPageChars))
             {
-                yield return page;
+                yield return (page, pageSteps.ToArray());
                 page = "";
+                pageSteps.Clear();
             }
-            page = page.Length == 0 ? line : page + "\n" + line;
+            pageSteps.AddRange(at);
+            page = page.Length == 0 ? lines[i] : page + "\n" + lines[i];
         }
-        if (page.Length > 0) yield return page;
+        if (page.Length > 0) yield return (page, pageSteps.ToArray());
     }
 
-    /// <summary>Click / Enter on the panel: next page, or close after the last one.</summary>
+    /// <summary>Click / Enter on the panel: next page (and its effects), or close after the last one.</summary>
     private void NextDialogPage()
     {
-        dialog = dialogPages.TryDequeue(out var page) ? page : null;
+        if (dialogPages.TryDequeue(out var page))
+        {
+            dialog = page.Text;
+            RunSteps(page.Steps);
+        }
+        else dialog = null;
         dialogId++;
     }
 
@@ -747,7 +821,7 @@
 
     private void CloseDialog()
     {
-        dialogPages.Clear();
+        FlushPendingSteps();
         dialog = null;
     }
 
@@ -761,6 +835,31 @@
         menuOpenedAt = DateTime.UtcNow;
         CloseDialog();
         return InvokeAsync(StateHasChanged);
+    }
+
+    private bool wetCommentPending;
+
+    /// <summary>First UI touch with wet hands: the player comments on it, once the current text is out of the way.</summary>
+    [JSInvokable]
+    public async Task OnWetTouch()
+    {
+        wetCommentPending = true;
+        await Task.Delay(1400);
+        await TryWetComment();
+    }
+
+    private async Task TryWetComment()
+    {
+        if (!wetCommentPending) return;
+        if (dialog is not null || menu is not null || settingsOpen || shownEnding is not null)
+        {
+            await Task.Delay(2500);
+            if (wetCommentPending) _ = TryWetComment();
+            return;
+        }
+        wetCommentPending = false;
+        ShowDialog(comments.OnEvent("wet_ui"));
+        await InvokeAsync(StateHasChanged);
     }
 
     [JSInvokable]

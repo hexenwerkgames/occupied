@@ -2,7 +2,7 @@
 itch.io build: publishes the Blazor app (Release) and packs it as an HTML5 zip for itch.io.
 - index.html at the zip root, <base href="./"> (itch serves the game from a sub folder in an iframe)
 - no precompressed .br / .gz copies (itch serves files as they are) and no source maps
-Result: build/occupied-itch.zip (upload as "HTML", tick "This file will be played in the browser").
+Result: build/out-of-order-itch.zip (upload as "HTML", tick "This file will be played in the browser").
 
 Run:  python src/ToiletEscape.Web/tools/build_itch.py
 """
@@ -17,7 +17,7 @@ ROOT = os.path.dirname(os.path.dirname(WEB))
 BUILD = os.path.join(ROOT, "build")
 PUBLISH = os.path.join(BUILD, "publish")
 SITE = os.path.join(BUILD, "itch")
-ZIP = os.path.join(BUILD, "occupied-itch.zip")
+ZIP = os.path.join(BUILD, "out-of-order-itch.zip")
 DROP_EXT = (".br", ".gz", ".map")
 ITCH_MAX_FILES = 1000
 

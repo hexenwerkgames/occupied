@@ -15,6 +15,8 @@ import {
   Color4,
   Constants,
   DefaultRenderingPipeline,
+  Effect,
+  PostProcess,
   DynamicTexture,
   Engine,
   HemisphericLight,
@@ -45,7 +47,9 @@ import {
 } from "@babylonjs/core";
 import "@babylonjs/loaders/glTF";
 import * as audio from "./audio";
+import * as wet from "./wetHands";
 import { WaterFx, type FlushMode, type ToiletInfo } from "./water";
+import { FaucetStream } from "./stream";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -104,11 +108,15 @@ export interface VisualDto {
   flash?: string[];      // animated only: an item used here - shown, slides in from flash_move, works, slides back, hidden
   flash_move?: number[]; // Blender vector (m): where the flashed item comes from (default: 10 cm towards the player)
   flash_seconds?: number; // total time, default 2.2
+  flash_turn?: number;   // degrees: instead of poking, the item turns back and forth by this much (coin in a screw slot)
+  flash_axis?: number[]; // Blender vector, turn axis through the item's centre (default: vertical)
+  flash_turn_from?: number; // degrees: the item sits turned by this much the whole time (lined up with the slot)
   rattle?: string[];     // animated only: nodes shake along rattle_move and settle (a blocked door jolting)
   rattle_move?: number[]; // Blender vector (m), default 6 mm along x
   rattle_delay?: number;  // seconds before the rattle (the rest of the visual starts at once)
   sfx?: string[];         // animated only: one-shot sounds (slots in wwwroot/audio/audio.json), after delay
   ambient?: Record<string, number>; // ambient loops -> level (0 = off); instant when not animated
+  wet?: "clean" | "room" | "toilet"; // animated only: the hands get wet (UI touches leave drops; toilet = its tint)
 }
 
 interface Motion {
@@ -119,6 +127,10 @@ interface Motion {
   scale: number;
   move?: Vector3;   // flash / rattle: offset in the parent's local space
   dur?: number;     // flash / rattle: total seconds
+  turn?: number;    // flash: turn angle (rad) while working, about axis (parent-local) through the pivot
+  turnFrom?: number; // flash: constant offset angle (rad)
+  axis?: Vector3;
+  baseRot?: Quaternion;
 }
 
 export interface PickDto {
@@ -131,11 +143,52 @@ export interface PickDto {
 // Tunables
 // ---------------------------------------------------------------------------
 
-/** Focus tint over hovered / selected objects: a cool light blue, reads on white ceramic and on chrome. */
 const PRESS_DEPTH = 0.005;   // m, flush button travel
 const PRESS_SECONDS = 0.55;  // in, hold, out
-const FOCUS_COLOR = new Color3(0.45, 0.72, 1.0);
-const FOCUS_ALPHA = 0.26;
+/** Focus: a warm orange glow around the hovered / selected object, added on top, slowly breathing. */
+const FOCUS_GLOW = new Color3(0.8, 0.42, 0.08);
+const FOCUS_PULSE_SECONDS = 1.8;   // one slow breath, no flicker
+const FOCUS_PULSE_MIN = 0.55;      // glow strength at the low point (1 = full)
+// broken objects with a hole (the lid after the break): the intact original, drawn into the mask only, fills
+// the hole - otherwise the glow traces the jagged inner edge on whatever is seen through it
+const FOCUS_FILL: Record<string, string> = { "LidBreak_": "Toilet_Lid" };
+const LAMP_CRACK_GLOW = 0.35;    // crack brightness relative to the lamp panel
+const FOCUS_OCCLUDERS = /^(Wall_|Floor$|Ceiling)/;   // room shell: hides what lies behind it in the mask
+const FOCUS_FILL_LAYER = 0x10000000;   // outside the camera's default layer mask: never in the normal render
+const FOCUS_RADIUS_PX = 7;         // how far the glow reaches out from the silhouette
+
+// Outer glow: mask of the focused object (white; only the room shell occludes, so things in front of it - an
+// object in the bowl - do not get a glow rim), blurred; added only outside the silhouette. Own pass instead of HighlightLayer: that one needs a stencil, which the MSAA
+// post-process target does not have (no glow at all). Full resolution + MSAA: a half-resolution mask gave a
+// stair-stepped inner edge.
+Effect.ShadersStore["focusGlowFragmentShader"] = `
+precision highp float;
+varying vec2 vUV;
+uniform sampler2D textureSampler;
+uniform sampler2D maskSampler;
+uniform vec2 radius;      // glow reach in UV
+uniform vec2 texel;       // one screen pixel in UV
+uniform vec3 glowColor;   // already scaled by the pulse
+void main(void) {
+  vec4 base = texture2D(textureSampler, vUV);
+  if (glowColor.r + glowColor.g + glowColor.b <= 0.0) { gl_FragColor = base; return; }
+  // soft silhouette (1 px) so the glow's inner edge is as smooth as the anti-aliased object edge
+  float m = (texture2D(maskSampler, vUV).r * 2.0
+           + texture2D(maskSampler, vUV + vec2(texel.x, 0.0)).r + texture2D(maskSampler, vUV - vec2(texel.x, 0.0)).r
+           + texture2D(maskSampler, vUV + vec2(0.0, texel.y)).r + texture2D(maskSampler, vUV - vec2(0.0, texel.y)).r) / 6.0;
+  float sum = 0.0, wsum = 0.0;
+  for (int i = 0; i < 48; i++) {
+    float a = float(i) * 2.39996;              // golden angle spiral
+    float r = sqrt((float(i) + 0.5) / 48.0);
+    vec2 o = vec2(cos(a), sin(a)) * r * radius;
+    float w = (1.0 - r) * (1.0 - r);           // dense near the edge, fading out fast
+    sum += texture2D(maskSampler, vUV + o).r * w;
+    wsum += w;
+  }
+  // gentle gain: many small parts close together (shards) must not add up to a bright cloud
+  float glow = clamp(sum / wsum * 1.2, 0.0, 0.85) * (1.0 - m);
+  gl_FragColor = vec4(base.rgb + glowColor * glow, base.a);
+}`;
 const LOOK_SPEED = 0.0045;          // radians per pixel of drag
 const PITCH_LIMIT = (80 * Math.PI) / 180;
 const DRAG_THRESHOLD_PX = 5;
@@ -318,6 +371,8 @@ class ToiletViewer {
                                           alpha0: number; alphaFrom: number; alphaTo: number }>();
   private motions: Motion[] = [];
   private water: WaterFx | null = null;
+  private stream: FaucetStream | null = null;
+  private overflow: FaucetStream | null = null;
   private staggerT = -1;            // < 0: no stagger running
   private staggerStrength = 0;
   private staggerOffset = new Vector3();
@@ -326,9 +381,15 @@ class ToiletViewer {
   private watchReturnAt = 0;
   private lastUserMove = -1;           // time of the last camera input by the player
   private freeLook = false;             // drag to look around (option); default: turn arrows
-  // focus: a light tint over the parts of the hovered / selected object (no glow layer: its stencil
-  // outline frayed where parts touch, e.g. seat on bowl)
-  private focusMeshes: AbstractMesh[] = [];
+  // focus: outer glow around the parts of the hovered / selected object. Full-resolution layer: at the default
+  // half resolution the glow edge frayed where parts touch (seat on bowl)
+  private focusMeshes: Mesh[] = [];
+  private focusMask: RenderTargetTexture | null = null;
+  private focusMatOn: StandardMaterial | null = null;
+  private focusMatOff: StandardMaterial | null = null;
+  private focusColor = new Color3(0, 0, 0);   // glow colour scaled by the pulse; black = off
+  private focusTime = 0;
+  private focusFills = new Map<string, Mesh>();   // original name -> mask-only clone
   // buttons: rest position, held in, running press (seconds, -1 = none)
   private presses = new Map<TransformNode, { base: Vector3; held: boolean; t: number }>();
 
@@ -339,6 +400,7 @@ class ToiletViewer {
   private lamp = { level: 1, target: 1, color: new Color3(1, 1, 1), shift: 0 };
   private ceilingBase = new Vector3();
   private lampEmissive = 1;
+  private lampCrackMaterial: PBRMaterial | null = null;
   // corridor behind the door: light + glowing floor, seen through the gap; goes out when everyone has left
   private corridor = { level: 1, target: 1 };
   private corridorLight!: PointLight;
@@ -369,6 +431,7 @@ class ToiletViewer {
     // Babylon rewrites upVector from the full rotation whenever rotation.z changes (stagger roll) and then keeps
     // that skewed vector: every later turn looked tilted. Derive up from the rotation every frame instead.
     this.camera.updateUpVectorFromRotation = true;
+    wet.onFirstWetTouch(() => void this.dotnet?.invokeMethodAsync("OnWetTouch"));
     this.camera.inputs.clear();          // own drag-look, no walking
     this.camera.minZ = 0.01;
     this.camera.maxZ = 30;
@@ -387,6 +450,11 @@ class ToiletViewer {
     this.collectViewpoints();
     this.setupMaterials();
     this.water = new WaterFx(this.scene);
+    const fw = this.scene.getMeshByName("Faucet_Water");
+    if (fw instanceof Mesh) {
+      this.stream = new FaucetStream(this.scene, fw, this.water, (n) => this.waterColour(n));
+      this.overflow = this.makeOverflow(fw);
+    }
     this.setupLights();
     this.setupMirror();
     this.setupReflections();
@@ -561,6 +629,10 @@ class ToiletViewer {
       return;
     }
     if (animate) for (const k of v.sfx ?? []) audio.sfx(k);
+    if (animate && v.wet) {
+      const floor = v.wet === "room" ? this.waterColour("Floor_Water") : undefined;
+      wet.setWet(1, v.wet === "toilet" ? this.toiletTint() : floor ? [floor.r, floor.g, floor.b] : null);
+    }
     for (const [k, level] of Object.entries(v.ambient ?? {})) audio.ambient(k, level, animate ? undefined : 0);
     if (animate && v.rattle && !v.rattle_delay) audio.sfx("door_rattle");
     if (animate && v.flush && v.flush !== "stop" && v.flush !== "running") audio.sfx("flush_" + v.flush);
@@ -631,7 +703,19 @@ class ToiletViewer {
         const move = Vector3.TransformNormal(dirWorld, inv);
         const dur = kind === "flash" ? (v.flash_seconds ?? FLASH_SECONDS) : RATTLE_SECONDS;
         if (kind === "flash") { n.setEnabled(true); n.position.copyFrom(base.add(move)); }
-        this.motions.push({ node: n, base, kind, t: 0, scale: 1, move, dur });
+        let turn: number | undefined, axis: Vector3 | undefined, baseRot: Quaternion | undefined;
+        if (kind === "flash" && v.flash_turn) {
+          // turn about the item's own centre (the use props are modelled in place: origin at the world origin)
+          if (n instanceof AbstractMesh) n.setPivotPoint(n.getBoundingInfo().boundingBox.center);
+          const aw = this.blenderToWorld(v.flash_axis ?? [0, 0, 1]).subtract(this.blenderToWorld([0, 0, 0]));
+          axis = Vector3.TransformNormal(aw, inv).normalize();
+          baseRot = this.motions.find((m) => m.node === n)?.baseRot
+            ?? (n.rotationQuaternion?.clone() ?? Quaternion.FromEulerVector(n.rotation));
+          turn = (v.flash_turn * Math.PI) / 180;
+        }
+        const turnFrom = ((v.flash_turn_from ?? 0) * Math.PI) / 180;
+        if (axis && baseRot) n.rotationQuaternion = Quaternion.RotationAxis(axis, turnFrom).multiply(baseRot);
+        this.motions.push({ node: n, base, kind, t: 0, scale: 1, move, dur, turn, axis, baseRot, turnFrom });
       }
     }
     for (const name of v.play ?? []) {
@@ -766,9 +850,16 @@ class ToiletViewer {
         if (m.kind === "flash") {
           // slide in (ease out), work (small pokes along the same line), slide back out (ease in)
           const out = d - FLASH_SLIDE;
+          const working = m.t >= FLASH_SLIDE && m.t < out;
           k = m.t < FLASH_SLIDE ? Math.pow(1 - m.t / FLASH_SLIDE, 3)
-            : m.t < out ? 0.12 * Math.pow(Math.sin((Math.PI * (m.t - FLASH_SLIDE)) / 0.45), 2)
+            : working ? (m.turn ? 0 : 0.12 * Math.pow(Math.sin((Math.PI * (m.t - FLASH_SLIDE)) / 0.45), 2))
             : Math.pow(Math.min(1, (m.t - out) / FLASH_SLIDE), 3);
+          if (m.turn && m.axis && m.baseRot) {
+            // turning in the slot: twist, ease back, twist again (a screwdriver hand)
+            const a = (m.turnFrom ?? 0) + (working ? m.turn * Math.pow(Math.sin((Math.PI * (m.t - FLASH_SLIDE)) / 0.7), 2) : 0);
+            m.node.rotationQuaternion = Quaternion.RotationAxis(m.axis, a).multiply(m.baseRot);
+            if (m.t >= d) m.node.rotationQuaternion = m.baseRot.clone();
+          }
         } else {
           k = Math.sin(m.t * 2 * Math.PI * 9) * Math.exp(-6 * m.t / d);
         }
@@ -791,6 +882,10 @@ class ToiletViewer {
     this.motions = this.motions.filter((m) => m.t < (m.dur ?? MOTION_SECONDS[m.kind]));
   }
 
+  callDotnet(method: string, ...args: unknown[]) {
+    return this.dotnet?.invokeMethodAsync(method, ...args);
+  }
+
   /** Debug: water effects and the toilet surface (screenshot tools). */
   get waterFx() { return this.water; }
   debugToilet() { return this.toiletInfo(); }
@@ -803,7 +898,12 @@ class ToiletViewer {
     const c = bb.centerWorld;
     const bowl = this.scene.getMeshByName("Toilet_Bowl")?.getBoundingInfo().boundingBox;
     const drain = this.scene.getMeshByName("Toilet_DrainHole")?.getBoundingInfo().boundingBox.centerWorld.clone() ?? null;
-    return { centre: c.clone(), radii: [Math.max(0.02, bb.extendSizeWorld.x), Math.max(0.02, bb.extendSizeWorld.z)],
+    // murk: how far the water colour has drifted from clean (brush slop) - 0 clear .. 1 opaque brown
+    const tint = this.tints.get(m);
+    const now = this.baseColor(m);
+    const murk = tint && now ? Math.min(1, Math.sqrt((now.r - tint.original.r) ** 2 + (now.g - tint.original.g) ** 2
+                                                     + (now.b - tint.original.b) ** 2) / 0.35) : 0;
+    return { murk, colour: murk > 0 && now ? now.clone() : null, centre: c.clone(), radii: [Math.max(0.02, bb.extendSizeWorld.x), Math.max(0.02, bb.extendSizeWorld.z)],
              waterY: c.y, visible: m.isEnabled(), drain,
              bottomY: bowl ? bowl.minimumWorld.y : c.y - 0.25, rimY: bowl ? bowl.maximumWorld.y : c.y + 0.04 };
   }
@@ -838,6 +938,8 @@ class ToiletViewer {
                  [0.003, 0.0075]);
         w.splash(origin, 6 + 4 * i, 0.07, [1.6, 2.6 + 0.4 * i], [0.9, 1.5 + 0.3 * i], color, [0.003, 0.006]);
         w.ripple("toilet", origin.x, origin.z, "plunge", 1.2 + 0.4 * i);
+        // it splashes up into the face: drops all over the screen, more with every push
+        wet.screenSplash(0.35 + 0.2 * i, this.toiletTint());
       }
     }
     const out = PLUNGE_PUSHES + 0.06;                 // the cup comes free
@@ -1007,6 +1109,8 @@ class ToiletViewer {
     if (lamp?.material instanceof PBRMaterial) {
       this.lampMaterial = lamp.material;
       this.lampEmissive = lamp.material.emissiveIntensity;
+      const crack = s.getMaterialByName("M_LampCrack");
+      if (crack instanceof PBRMaterial) this.lampCrackMaterial = crack;
       const t = extrasOf(lamp)?.["motion_sensor_timeout"];
       if (typeof t === "number") this.motionTimeout = t;
     }
@@ -1046,6 +1150,8 @@ class ToiletViewer {
     // grazing light and cast no visible shadow anyway, so they only receive. Water is transparent.
     for (const m of s.meshes) {
       if (isStructure(m) || /^(Door|Flush)|Water/.test(m.name) || extrasOf(m)?.["hinge_axis"]) continue;
+      // bricks behind the fallen plaster sit inside the wall: as casters they striped the wall face (acne)
+      if (/^PlasterFall_(Bricks|Mortar)/.test(m.name)) continue;
       sg.addShadowCaster(m, false);
     }
 
@@ -1184,6 +1290,12 @@ class ToiletViewer {
               // Polished metal only shows what it reflects; the probe sits mid-room and sees a
               // rather dim room, so chrome reads as gunmetal. Boost its reflections and widen the
               // highlight slightly so it reads as bright silver.
+              // brushed holder metal: lying on the floor it faces the over-bright lamp panel in the probe
+              // and blew out into a white blob - duller and a weaker reflection
+              if (mat.name.startsWith("M_HolderMetal")) {
+                mat.roughness = Math.max(mat.roughness ?? 0, 0.5);
+                mat.environmentIntensity = 0.45;
+              }
               if (mat.name.startsWith("M_Chrome")) {
                 if (mat.metallic !== null && mat.metallic > 0.5) {
                   mat.environmentIntensity = CHROME_ENV_BOOST;
@@ -1292,8 +1404,12 @@ class ToiletViewer {
   }
 
   private refreshHighlight() {
-    for (const m of this.focusMeshes) m.renderOverlay = false;
     this.focusMeshes = [];
+    this.focusColor.set(0, 0, 0);
+    if (this.focusMask) {
+      const i = this.scene.customRenderTargets.indexOf(this.focusMask);
+      if (i >= 0) this.scene.customRenderTargets.splice(i, 1);
+    }
     const n = this.selected ?? this.hovered;
     if (!n) return;
     // An object can consist of several parts (faucet body, lever, spout): highlight all of them
@@ -1308,11 +1424,96 @@ class ToiletViewer {
     // only tinted when the object is nothing but water (the flood)
     const solid = this.focusMeshes.filter((m) => !/Water/.test(m.name));
     if (solid.length) this.focusMeshes = solid;
-    for (const m of this.focusMeshes) {
-      m.overlayColor = FOCUS_COLOR;
-      m.overlayAlpha = FOCUS_ALPHA;
-      m.renderOverlay = true;
+    if (!this.focusMeshes.length) return;
+    const mask = this.ensureFocusPass();
+    const list: AbstractMesh[] = [...this.focusMeshes];
+    for (const [prefix, original] of Object.entries(FOCUS_FILL)) {
+      if (!this.focusMeshes.some((m) => m.name.startsWith(prefix))) continue;
+      const fill = this.focusFill(original);
+      if (fill) list.push(fill);
     }
+    for (const m of list) mask.setMaterialForRendering(m, this.focusMatOn!);
+    // the room shell occludes (black): the flood runs on under the walls, the vent shaft above the ceiling -
+    // those parts must not glow through. Objects are left out: one standing in front (paper in the bowl)
+    // would get a glow rim of its own.
+    // The flood is the exception: everything stands in it, so every opaque object occludes it.
+    const focus = new Set<AbstractMesh>(list);
+    const water = this.focusMeshes.every((m) => /Water/.test(m.name));
+    const occludes = (m: AbstractMesh) => FOCUS_OCCLUDERS.test(m.name)
+      || (water && m.renderingGroupId === 0 && !/Water/.test(m.name) && (!m.material || m.material.alpha >= 0.99));
+    for (const m of this.scene.meshes) {
+      if (focus.has(m) || !m.isEnabled() || !m.isVisible || !occludes(m)) continue;
+      list.push(m);
+      mask.setMaterialForRendering(m, this.focusMatOff!);
+    }
+    mask.renderList = list;
+    this.scene.customRenderTargets.push(mask);
+    this.focusTime = 0;   // a new focus starts at full glow
+    FOCUS_GLOW.scaleToRef(1, this.focusColor);
+  }
+
+  /** Mask-only copy of a (hidden) original mesh, in its last pose. */
+  private focusFill(name: string): Mesh | null {
+    let fill = this.focusFills.get(name);
+    if (!fill) {
+      const src = this.scene.getMeshByName(name);
+      if (!(src instanceof Mesh)) return null;
+      fill = src.clone("FocusFill_" + name, null, true)!;
+      for (const c of fill.getChildMeshes()) c.dispose();
+      fill.parent = null;
+      src.computeWorldMatrix(true).decompose(fill.scaling, undefined, fill.position);
+      fill.rotationQuaternion = Quaternion.Identity();
+      src.computeWorldMatrix(true).decompose(undefined, fill.rotationQuaternion, undefined);
+      fill.layerMask = FOCUS_FILL_LAYER;
+      fill.isPickable = false;
+      fill.setEnabled(true);
+      this.focusFills.set(name, fill);
+    }
+    return fill;
+  }
+
+  private ensureFocusPass(): RenderTargetTexture {
+    if (this.focusMask) return this.focusMask;
+    const s = this.scene;
+    const flat = (name: string, c: Color3) => {
+      const m = new StandardMaterial(name, s);
+      m.disableLighting = true;
+      m.emissiveColor = c;
+      m.diffuseColor = Color3.Black();
+      m.specularColor = Color3.Black();
+      m.backFaceCulling = false;
+      return m;
+    };
+    this.focusMatOn = flat("M_FocusOn", Color3.White());
+    this.focusMatOff = flat("M_FocusOff", Color3.Black());
+    this.focusMatOff.backFaceCulling = true;   // walls seen from inside only
+    const mask = new RenderTargetTexture("focusMask", { ratio: 1 }, s, false);
+    mask.samples = 4;   // anti-aliased mask edge (WebGL2; WebGL1 falls back to 1)
+    mask.activeCamera = this.camera;
+    mask.clearColor = new Color4(0, 0, 0, 1);
+    // the fill copies live on their own layer: visible to the mask pass only
+    let layer = 0;
+    mask.onBeforeRenderObservable.add(() => { layer = this.camera.layerMask; this.camera.layerMask = layer | FOCUS_FILL_LAYER; });
+    mask.onAfterRenderObservable.add(() => { this.camera.layerMask = layer; });
+    this.focusMask = mask;
+    // appended after the rendering pipelines: added on top of the tone-mapped image (a clean orange)
+    const pp = new PostProcess("focusGlow", "focusGlow", ["radius", "texel", "glowColor"], ["maskSampler"], 1, this.camera);
+    pp.onApply = (e) => {
+      e.setTexture("maskSampler", mask);
+      const w = this.engine.getRenderWidth(), h = this.engine.getRenderHeight();
+      e.setFloat2("texel", 1 / w, 1 / h);
+      e.setFloat2("radius", FOCUS_RADIUS_PX / w * (h / 640), FOCUS_RADIUS_PX / h * (h / 640));
+      e.setColor3("glowColor", this.focusColor);
+    };
+    return mask;
+  }
+
+  /** Slow breathing of the focus glow (sine, never off). */
+  private updateFocusPulse(dt: number) {
+    if (!this.focusMeshes.length) return;
+    this.focusTime += dt;
+    const k = FOCUS_PULSE_MIN + (1 - FOCUS_PULSE_MIN) * (0.5 + 0.5 * Math.cos((this.focusTime / FOCUS_PULSE_SECONDS) * 2 * Math.PI));
+    FOCUS_GLOW.scaleToRef(k, this.focusColor);
   }
 
   private setHover(n: Node | null) {
@@ -1444,14 +1645,32 @@ class ToiletViewer {
       if (p.y > ti.waterY) return;
       w.ripple("toilet", p.x, p.z, "reach", 1.0);
       audio.sfx("water_touch", 0.6);
-      w.splash(new Vector3(p.x, ti.waterY, p.z), 6, 0.03, [0.25, 0.6], [0.05, 0.25], undefined, [0.002, 0.0035]);
+      wet.setWet(0.9, this.toiletTint());
+      w.splash(new Vector3(p.x, ti.waterY, p.z), 6, 0.03, [0.25, 0.6], [0.05, 0.25], this.waterColour("Toilet_Water"),
+               [0.002, 0.0035]);
       return;
     }
     const y = w.roomWaterAt(p.x, p.z, 0.015);
     if (y === null || (!this.isWater(meshes[0]) && p.y > y)) return;
     w.ripple("room", p.x, p.z, "reach", 1.3);
     audio.sfx("water_touch");
-    w.splash(new Vector3(p.x, y, p.z), 8, 0.05, [0.25, 0.7], [0.05, 0.3], undefined, [0.002, 0.004]);
+    const dirty = this.waterColour("Floor_Water");
+    wet.setWet(0.9, dirty ? [dirty.r, dirty.g, dirty.b] : null);
+    w.splash(new Vector3(p.x, y, p.z), 8, 0.05, [0.25, 0.7], [0.05, 0.3], dirty, [0.002, 0.004]);
+  }
+
+  /** Current colour of a water surface (the floor flood is murky; the bowl may be tinted). */
+  private waterColour(mesh: string): Color3 | undefined {
+    const m = this.scene.getMeshByName(mesh);
+    return m ? this.baseColor(m)?.clone() : undefined;
+  }
+
+  /** Colour of the toilet water if it is tinted (dirty), else null (clear). */
+  private toiletTint(): number[] | null {
+    const m = this.scene.getMeshByName("Toilet_Water");
+    const t = m ? this.tints.get(m) : undefined;
+    if (!t || t.to.equals(t.original)) return null;
+    return [t.to.r, t.to.g, t.to.b];
   }
 
   // --- per frame ------------------------------------------------------------
@@ -1460,9 +1679,10 @@ class ToiletViewer {
     const now = performance.now() / 1000;
     // a failing effect must never freeze the camera
     for (const [name, step] of [["hinges", () => this.updateHinges(dt)], ["levels", () => this.updateLevels(dt)],
-                                 ["tints", () => this.updateTints(dt)],
+                                 ["tints", () => this.updateTints(dt)], ["focus", () => this.updateFocusPulse(dt)],
                                  ["motions", () => this.updateMotions(dt)], ["presses", () => this.updatePresses(dt)],
-                                 ["water", () => this.water?.update(dt, this.eyePos, this.yaw, this.toiletInfo())]] as const) {
+                                 ["water", () => this.water?.update(dt, this.eyePos, this.yaw, this.toiletInfo())],
+                                 ["stream", () => { this.stream?.update(dt); this.overflow?.update(dt); }]] as const) {
       try { step(); } catch (err) { this.reportOnce(name, err); }
     }
     if (this.watchReturn && !this.tween && now >= this.watchReturnAt) {
@@ -1497,7 +1717,8 @@ class ToiletViewer {
       this.setLight(false, true);
     }
 
-    this.lamp.level += (this.lamp.target - this.lamp.level) * Math.min(1, dt * 1.5);
+    // a hit switches the lamp at once (one quick step, ~0.1 s) - no slow fade, no flicker
+    this.lamp.level += (this.lamp.target - this.lamp.level) * Math.min(1, dt * 30);
     // steady fade, no flicker (user feedback)
     this.corridor.level += (this.corridor.target - this.corridor.level) * Math.min(1, dt * 2.5);
     this.corridorLight.intensity = CORRIDOR_LIGHT_INTENSITY * this.corridor.level;
@@ -1509,6 +1730,7 @@ class ToiletViewer {
     // a damaged lamp: the fill light drops much more -> hard, creepy contrast; light only from one end
     this.fillLight.intensity = FILL_INTENSITY * level * (damaged ? level : 1);
     this.ceilingLight.diffuse = damaged ? CEILING_LIGHT_COLOR.multiply(this.lamp.color) : CEILING_LIGHT_COLOR;
+    this.ceilingLight.specular = this.ceilingLight.diffuse;   // highlights on shards/chrome in the lamp's colour
     this.ceilingLight.position.copyFrom(this.ceilingBase).addInPlaceFromFloats(this.lamp.shift, 0, 0);
     this.scene.environmentIntensity = ENV_INTENSITY * level + 0.005;
     if (this.lampMaterial) {
@@ -1522,6 +1744,57 @@ class ToiletViewer {
         this.lampMaterial.emissiveIntensity = Math.min(this.lampEmissive, 0.9) * Math.max(level, 0.02) / Math.max(this.lamp.target, 0.05) * 0.6;
       } else {
         this.lampMaterial.emissiveIntensity = this.lampEmissive * Math.max(level, 0.02);
+      }
+      // reflections see the over-bright panel: a pale tint would still read white -> the saturated colour
+      const lc = this.lamp.color;
+      this.tintReflections(damaged
+        ? new Color3(1 + (lc.r - 1) * 3, 1 + (lc.g - 1) * 3, 1 + (lc.b - 1) * 3).clampToRef(0, 1, new Color3())
+        : null);
+      // cracks in the diffuser: a dimmed copy of the panel's glow (light still comes through)
+      if (this.lampCrackMaterial) {
+        this.lampCrackMaterial.emissiveColor = this.lampMaterial.emissiveColor;
+        this.lampCrackMaterial.emissiveIntensity = this.lampMaterial.emissiveIntensity * LAMP_CRACK_GLOW;
+      }
+    }
+  }
+
+  /**
+   * Broken sink with the tap running: the remaining basin (edit 023: broken along a line just behind the
+   * drain) cannot hold the water - it pours over the break edge next to the drain and falls to the floor.
+   */
+  private makeOverflow(faucet: Mesh): FaucetStream | null {
+    const broken = this.scene.getMeshByName("Sink_Broken");
+    if (!broken) return null;
+    // Blender (1.12, 0.47) lies on the basin floor just inside the break; the sheet starts just beyond it
+    const wasOn = broken.isEnabled();
+    broken.setEnabled(true);
+    broken.computeWorldMatrix(true);
+    const edge = this.blenderToWorld([1.12, 0.47, 1.0]);
+    const hit = this.scene.pickWithRay(new Ray(edge, new Vector3(0, -1, 0), 0.5), (m) => m === broken);
+    broken.setEnabled(wasOn);
+    const lipY = hit?.hit && hit.pickedPoint ? hit.pickedPoint.y : this.blenderToWorld([0, 0, 0.72]).y;
+    const top = this.blenderToWorld([1.12, 0.488, 0]);
+    top.y = lipY;
+    const mesh = new Mesh("Sink_Overflow", this.scene);
+    mesh.material = faucet.material;
+    mesh.isPickable = false;
+    mesh.setEnabled(false);
+    return new FaucetStream(this.scene, mesh, this.water!, (n) => this.waterColour(n), {
+      top, radius: 0.0055, spread: [1.3, 0.9],
+      active: () => faucet.isEnabled() && broken.isEnabled(),
+    });
+  }
+
+  private reflectionTint = "";
+  /** The environment probe was captured in white light: tint all reflections with the lamp colour so
+   *  shards and metal match a green room. null = white. Real-time mirrors are left alone. */
+  private tintReflections(c: Color3 | null) {
+    const key = c ? c.toHexString() : "";
+    if (key === this.reflectionTint) return;
+    this.reflectionTint = key;
+    for (const m of this.scene.materials) {
+      if (m instanceof PBRMaterial && !(m.reflectionTexture instanceof MirrorTexture)) {
+        m.reflectionColor = c ? c.clone() : Color3.White();
       }
     }
   }
@@ -1575,6 +1848,10 @@ export async function init(canvas: HTMLCanvasElement, dotnet: DotNetRef | null, 
     setLevel: (name: string, t: number) => viewer?.setLevel(name, t),
     walkTo: (n: string) => viewer?.goTo(n),
     audio: () => audio.audioState(),
+    wet: (v = 1, c: number[] | null = null) => wet.setWet(v, c),
+    splash: (v = 1, c: number[] | null = null) => wet.screenSplash(v, c),
+    // test tools: calls a [JSInvokable] of the page (DebugSetup / DebugState exist in debug builds only)
+    dotnet: (method: string, ...args: unknown[]) => viewer?.callDotnet(method, ...args),
     turn: (dir: number) => viewer?.turn(dir),
     water: () => viewer?.waterFx,
     cycle: (dir: number) => viewer?.cycleTarget(dir),

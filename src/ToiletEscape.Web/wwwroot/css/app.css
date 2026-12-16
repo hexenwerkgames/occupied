@@ -503,6 +503,7 @@ html, body {
 .ending-text { white-space: pre-line; }
 .ending-card ul { margin: 0; padding-left: 1.2rem; }
 .ending-footer { margin-top: 1.4rem; color: #a9a59c; white-space: pre-line; }
+.ending-damage { margin-top: 1.2rem; font-weight: 600; color: #e8a25a; }
 .ending-restart {
     margin-top: 1rem; padding: 0.55rem 1.4rem; border: 1px solid #c9b27a; border-radius: 6px;
     background: transparent; color: #e9e6df; font-size: 1rem; cursor: pointer;
@@ -650,4 +651,23 @@ html, body {
     flex-basis: 100%;
     margin: 0 0 4px;
     color: rgba(255, 255, 255, 0.8);
+}
+
+/* --- wet hands: beading drops left on touched UI (Scene/src/wetHands.ts) ---- */
+.wet-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    pointer-events: none;
+    overflow: hidden;
+}
+
+.wet-drop {
+    position: fixed;
+    left: 0;
+    top: 0;
+    border-radius: 50% 50% 47% 53% / 52% 55% 45% 48%;
+    -webkit-backdrop-filter: blur(0.8px) brightness(1.08) saturate(1.2);
+    backdrop-filter: blur(0.8px) brightness(1.08) saturate(1.2);
+    will-change: transform, opacity;
 }

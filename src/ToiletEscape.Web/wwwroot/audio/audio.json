@@ -96,6 +96,7 @@
     "ui_item_get":       {"src": "sfx/ui_item_get.mp3", "volume": 0.4},
     "ui_dialog_next":    {"src": "sfx/ui_dialog_next.mp3", "volume": 0.15},
     "ui_dialog_close":   {"src": "sfx/ui_dialog_close.mp3", "volume": 0.12},
+    "ui_wet_touch":      {"src": "sfx/ui_wet_touch.mp3", "volume": 0.35, "vary": 0.12},
     "ending_sting":      {"src": "sfx/ending_sting.mp3", "volume": 0.8},
     "game_over_sting":   {"src": "sfx/game_over_sting.mp3", "volume": 0.8}
   }

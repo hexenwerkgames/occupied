@@ -41,16 +41,26 @@ public sealed record VisualSpec(
     [property: JsonPropertyName("flash")] string[]? Flash = null,
     [property: JsonPropertyName("flash_move")] double[]? FlashMove = null,
     [property: JsonPropertyName("flash_seconds")] double? FlashSeconds = null,
+    [property: JsonPropertyName("flash_turn")] double? FlashTurn = null,
+    [property: JsonPropertyName("flash_turn_from")] double? FlashTurnFrom = null,
+    [property: JsonPropertyName("flash_axis")] double[]? FlashAxis = null,
     [property: JsonPropertyName("rattle")] string[]? Rattle = null,
     [property: JsonPropertyName("rattle_move")] double[]? RattleMove = null,
     [property: JsonPropertyName("rattle_delay")] double? RattleDelay = null,
     [property: JsonPropertyName("sfx")] string[]? Sfx = null,
-    [property: JsonPropertyName("ambient")] Dictionary<string, double>? Ambient = null);
+    [property: JsonPropertyName("ambient")] Dictionary<string, double>? Ambient = null,
+    [property: JsonPropertyName("wet")] string? Wet = null);
 
 /// <summary>One line of the ending's damage report, shown when its state conditions hold.</summary>
 public sealed record EndingLine(
     [property: JsonPropertyName("if")] Dictionary<string, string>? If = null,
     [property: JsonPropertyName("text")] string Text = "");
+
+/// <summary>Destruction score on the report screen: one line, {0} = share of the listed damages that the
+/// final states show (each 'if' block counts once, all equal).</summary>
+public sealed record DamageScore(
+    [property: JsonPropertyName("text")] string Text = "",
+    [property: JsonPropertyName("items")] EndingLine[]? Items = null);
 
 /// <summary>End of the game in two screens: outcome (title, text), then the damage report built from the
 /// final states (report title, lines, footer) with the restart button.</summary>
@@ -79,7 +89,11 @@ public sealed record ObjectAction(
     [property: JsonPropertyName("take")] string[]? Take = null,
     [property: JsonPropertyName("visual")] VisualSpec? Visual = null,
     [property: JsonPropertyName("when")] Dictionary<string, string>? When = null,
-    [property: JsonPropertyName("sfx")] string[]? Sfx = null)
+    [property: JsonPropertyName("sfx")] string[]? Sfx = null,
+    // later effects, tied to a line of the text: run when the dialog page with that line comes up
+    // (the player clicks on), so the story happens in the order it is told. A page starts at each such line.
+    [property: JsonPropertyName("steps")] ObjectAction[]? Steps = null,
+    [property: JsonPropertyName("at_line")] int AtLine = 0)
 {
     public bool OfferedAt(string viewpoint, GameState state) =>
         (OnlyAt is null || OnlyAt.Contains(viewpoint)) &&
@@ -110,8 +124,10 @@ public sealed class GameState(IReadOnlyDictionary<string, string> initial)
     }
 
     /// <summary>"value" = state equals value, "!value" = state differs.</summary>
+    /// <summary>"x" equals, "!x" differs, "x|y" one of them.</summary>
     public bool Matches(string id, string condition) =>
-        condition.StartsWith('!') ? Get(id) != condition[1..] : Get(id) == condition;
+        condition.StartsWith('!') ? !condition[1..].Split('|').Contains(Get(id))
+                                  : condition.Split('|').Contains(Get(id));
 
     /// <summary>Applies the action's effects; returns the objects whose state changed.</summary>
     public List<string> Apply(ObjectAction action)
@@ -144,6 +160,7 @@ public sealed class InteractionBook
     [JsonPropertyName("default_actions")] public ObjectAction[] DefaultActions { get; init; } = [];
     [JsonPropertyName("ending")] public Ending Ending { get; init; } = new();
     [JsonPropertyName("game_over")] public Ending GameOver { get; init; } = new();
+    [JsonPropertyName("damage")] public DamageScore Damage { get; init; } = new();
     /// <summary>Side effects of handling an object at all (any action except looking), e.g. a cracked
     /// sink breaking further. The first entry whose conditions hold is applied after the action.</summary>
     [JsonPropertyName("touch")] public Dictionary<string, ObjectAction[]> Touch { get; init; } = [];

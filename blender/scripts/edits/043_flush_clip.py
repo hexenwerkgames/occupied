@@ -29,6 +29,8 @@ CX = 0.65                       # toilet / flush plate centre x
 PRESS = 0.005                   # big button pressed in while jammed (runtime)
 SCALE = 1.2
 mm = 0.001
+# googly eyes: (x, y) of the white on the clip plane, (px, py) pupil offset, in mm (edit 051 overrides)
+EYES = ((-2.5, 0.2, 0.9, -1.1), (3.8, 0.2, -0.6, -1.3))
 
 
 def material(name, color, roughness, metallic=0.0):
@@ -102,7 +104,7 @@ def main():
     bm = bmesh.new()
     tube(bm, clip_path(), 0.45 * mm, 10, 0)
     # googly eyes on the +z side (pupils fallen down-ish, a little cross-eyed)
-    for x, y, px, py in ((-2.5, 0.2, 0.9, -1.1), (3.8, 0.2, -0.6, -1.3)):
+    for x, y, px, py in EYES:
         before = set(bm.faces)
         bmesh.ops.create_cone(bm, cap_ends=True, segments=32, radius1=4.2 * mm, radius2=4.0 * mm, depth=1.4 * mm,
                               matrix=Matrix.Translation(Vector((x, y, 1.1)) * mm))
@@ -149,4 +151,5 @@ def main():
     C.export_gltf()
 
 
-main()
+if __name__ == "__main__":
+    main()

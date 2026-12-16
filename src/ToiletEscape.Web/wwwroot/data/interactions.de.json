@@ -194,7 +194,32 @@
       { "if": { "mirror": "!broken" }, "text": "Spiegel: hing schief." },
       { "text": "Verursacher: unbekannt." }
     ],
+    "next": "Weiter",
     "restart": "Nochmal von vorn"
+  },
+
+  "damage": {
+    "_doc": "Destruction score on the report screen: share of these damages in the final state, all count equally.",
+    "text": "Betriebsfrieden des stillen Örtchens: zu {0} % zerstört.",
+    "items": [
+      { "if": { "mirror": "broken" } },
+      { "if": { "paper_holder": "ripped" } },
+      { "if": { "vent_grille": "open" } },
+      { "if": { "sink_drain": "clogged" } },
+      { "if": { "plunger": "broken" } },
+      { "if": { "bin_pedal": "broken" } },
+      { "if": { "wall_hole": "made" } },
+      { "if": { "soap_pull": "fallen" } },
+      { "if": { "sink_damage": "loose|cracked|broken" } },
+      { "if": { "sink_damage": "cracked|broken" } },
+      { "if": { "sink_damage": "broken" } },
+      { "if": { "toilet_lid": "broken" } },
+      { "if": { "toilet_flush": "jammed" } },
+      { "if": { "toilet_stuffed": "paper|towels" } },
+      { "if": { "floor_cracks": "cracked" } },
+      { "if": { "ceiling_lamp": "damaged" } },
+      { "if": { "room_water": "deep" } }
+    ]
   },
 
   "game_over": {
@@ -211,6 +236,7 @@
       { "text": "Personenschaden: keiner." }
     ],
     "footer": "Game Over.",
+    "next": "Weiter",
     "restart": "Nochmal von vorn"
   },
 
@@ -256,7 +282,7 @@
     "door_wedge": [
       { "label": "Ansehen", "do": "look" },
       { "label": "Mit den Fingern wegschieben", "if": { "door_wedge": "stuck" },
-        "sfx": ["wedge_poke"], "text": "Unter die Tür passen nur meine Fingernägel.\nDer Keil bewegt sich nicht. Die Nägel schon." },
+        "sfx": ["wedge_poke"], "text": "Unter die Tür passen nur meine Fingerspitzen.\nDer Keil bewegt sich nicht." },
       { "label": "Mit der Federstange wegschieben", "has": "spring_rod", "if": { "door_wedge": "stuck" },
         "set": { "door_wedge": "away" },
         "visual": {"flash": ["Use_RodWedge"], "flash_move": [0.12, 0, 0]}, "sfx": ["wedge_poke"], "text": "Die Federstange passt genau unter der Tür durch. Ich stochere, drücke, stochere …\nDer Keil kippt, rutscht und schlittert in den Flur." },
@@ -277,7 +303,7 @@
       { "label": "Ansehen", "do": "look" },
       { "label": "Mit der Tasse ins Klo schöpfen", "has": "coffee_cup", "if": { "room_water": "deep", "toilet_drain": "free", "toilet_flush": "normal", "faucet": "off", "toilet_lid": "!closed" },
         "do": "bail",
-        "visual": {"flash": ["Use_MugBail"], "flash_move": [0, -0.15, 0.12], "flash_seconds": 2.4}, "sfx": ["water_bail"], "text": "Meine Tasse. Ins Klo. Tasse um Tasse um Tasse.\nNach einer halben Stunde sind es zwölf Zentimeter weniger. Mein Rücken sagt: mindestens zwanzig." },
+        "visual": {"flash": ["Use_MugBail"], "flash_move": [0, -0.15, 0.12], "flash_seconds": 2.4, "wet": "room"}, "sfx": ["water_bail"], "text": "Meine Tasse. Ins Klo. Tasse um Tasse um Tasse.\nNach einer halben Stunde sind es zwölf Zentimeter weniger. Mein Rücken sagt: mindestens zwanzig." },
       { "label": "Mit der Tasse ins Klo schöpfen", "has": "coffee_cup", "if": { "room_water": "deep", "faucet": "on" },
         "text": "Ich schöpfe, und der Hahn füllt nach. Schneller als ich.\nErst mal zudrehen." },
       { "label": "Mit der Tasse ins Klo schöpfen", "has": "coffee_cup", "if": { "room_water": "deep", "faucet": "off", "toilet_flush": "jammed" },
@@ -395,9 +421,9 @@
       { "label": "Ansehen", "do": "look" },
       { "label": "Wasser aufdrehen", "if": { "faucet": "off" }, "set": { "faucet": "on" } },
       { "label": "Wasser zudrehen", "if": { "faucet": "on" }, "set": { "faucet": "off" } },
-      { "label": "Hände waschen", "if": { "faucet": "on" }, "sfx": ["hands_wash"], "text": "Eiskalt. Aber das tut gerade gut." },
+      { "label": "Hände waschen", "if": { "faucet": "on" }, "sfx": ["hands_wash"], "visual": { "wet": "clean" }, "text": "Eiskalt. Aber das tut gerade gut." },
       { "label": "Seife nass machen", "has": "soap", "if": { "faucet": "on" },
-        "set": { "soap": "in_wall", "wall_hole": "made" }, "take": ["soap"], "visual": {"flash": ["Use_SoapFaucet"], "flash_move": [-0.15, 0, 0.03], "flash_seconds": 1.7}, "sfx": ["soap_squish"], "text": "Ich halte die Seife unter den Strahl und reibe. Sie wird weich, glitschig, glitschiger –\nund flutscht mir aus den Fingern. Sie knallt gegen die Fliesen, gegen die Wand, auf den Boden, wieder gegen die Fliesen …\nund bleibt mit einem dumpfen Schlag in der Wand stecken. Halb. Über den Fliesen. Im Putz." }
+        "set": { "soap": "in_wall", "wall_hole": "made" }, "take": ["soap"], "visual": {"flash": ["Use_SoapFaucet"], "flash_move": [-0.15, 0, 0.03], "flash_seconds": 1.7, "wet": "clean"}, "sfx": ["soap_squish"], "text": "Ich halte die Seife unter den Strahl und reibe. Sie wird weich, glitschig, glitschiger –\nund flutscht mir aus den Fingern. Sie knallt gegen die Fliesen, gegen die Wand, auf den Boden, wieder gegen die Fliesen …\nund bleibt mit einem dumpfen Schlag in der Wand stecken. Halb. Über den Fliesen. Im Putz." }
     ],
     "soap": [
       { "label": "Ansehen", "do": "look" },
@@ -405,6 +431,10 @@
         "sfx": ["pickup"], "text": "Die Seife ist steinhart. Rissig wie ein ausgetrocknetes Flussbett." },
       { "label": "Aufheben", "if": { "soap": "fell_with_sink" }, "set": { "soap": "taken" }, "give": ["soap"],
         "sfx": ["pickup"], "text": "Die Seife hat den Absturz überlebt. Ohne Kratzer. Steinhart eben." }
+    ],
+    "plaster_rubble": [
+      { "label": "Ansehen", "do": "look" },
+      { "label": "Einen Brocken aufheben", "text": "Er zerbröselt mir zwischen den Fingern.\nAlter Putz. Hauptbestandteil: Staub." }
     ],
     "brick_wall": [
       { "label": "Ansehen", "do": "look" },
@@ -547,7 +577,7 @@
       { "label": "Wasser aufdrehen", "if": { "faucet": "off" }, "set": { "faucet": "on" } },
       { "label": "Wasser zudrehen", "if": { "faucet": "on" }, "set": { "faucet": "off" } },
       { "label": "Seife nass machen", "has": "soap", "if": { "faucet": "on" },
-        "set": { "soap": "in_wall", "wall_hole": "made" }, "take": ["soap"], "visual": {"flash": ["Use_SoapFaucet"], "flash_move": [-0.15, 0, 0.03], "flash_seconds": 1.7}, "sfx": ["soap_squish"], "text": "Ich halte die Seife unter den Strahl und reibe. Sie wird weich, glitschig, glitschiger –\nund flutscht mir aus den Fingern. Sie knallt gegen die Fliesen, gegen die Wand, auf den Boden, wieder gegen die Fliesen …\nund bleibt mit einem dumpfen Schlag in der Wand stecken. Halb. Über den Fliesen. Im Putz." }
+        "set": { "soap": "in_wall", "wall_hole": "made" }, "take": ["soap"], "visual": {"flash": ["Use_SoapFaucet"], "flash_move": [-0.15, 0, 0.03], "flash_seconds": 1.7, "wet": "clean"}, "sfx": ["soap_squish"], "text": "Ich halte die Seife unter den Strahl und reibe. Sie wird weich, glitschig, glitschiger –\nund flutscht mir aus den Fingern. Sie knallt gegen die Fliesen, gegen die Wand, auf den Boden, wieder gegen die Fliesen …\nund bleibt mit einem dumpfen Schlag in der Wand stecken. Halb. Über den Fliesen. Im Putz." }
     ],
     "toilet_paper": [
       { "label": "Ansehen", "do": "look" },
@@ -593,7 +623,7 @@
       { "label": "Ansehen", "do": "look" },
       { "label": "Mit der Tasse ins Klo schöpfen", "has": "coffee_cup", "if": { "room_water": "deep", "toilet_drain": "free", "toilet_flush": "normal", "faucet": "off", "toilet_lid": "!closed" },
         "do": "bail",
-        "visual": {"flash": ["Use_MugBail"], "flash_move": [0, -0.15, 0.12], "flash_seconds": 2.4}, "sfx": ["water_bail"], "text": "Meine Tasse. Ins Klo. Tasse um Tasse um Tasse.\nNach einer halben Stunde sind es zwölf Zentimeter weniger. Mein Rücken sagt: mindestens zwanzig." },
+        "visual": {"flash": ["Use_MugBail"], "flash_move": [0, -0.15, 0.12], "flash_seconds": 2.4, "wet": "room"}, "sfx": ["water_bail"], "text": "Meine Tasse. Ins Klo. Tasse um Tasse um Tasse.\nNach einer halben Stunde sind es zwölf Zentimeter weniger. Mein Rücken sagt: mindestens zwanzig." },
       { "label": "Mit der Tasse ins Klo schöpfen", "has": "coffee_cup", "if": { "room_water": "deep", "faucet": "on" },
         "text": "Ich schöpfe, und der Hahn füllt nach. Schneller als ich.\nErst mal zudrehen." },
       { "label": "Mit der Tasse ins Klo schöpfen", "has": "coffee_cup", "if": { "room_water": "deep", "faucet": "off", "toilet_flush": "jammed" },
@@ -631,22 +661,27 @@
     "vent_grille": [
       { "label": "Ansehen", "do": "look" },
       { "label": "Auf den Klodeckel steigen", "sfx": ["climb_up"], "do": "goto", "target": "VP_ToiletLid", "if": { "toilet_lid": "closed" }, "not_at": ["VP_ToiletLid"] },
+      { "label": "Mit den Fingern aufschrauben", "only_at": ["VP_ToiletLid"], "if": { "vent_grille": "closed" },
+        "text": "Ich setze den Daumennagel in den Schlitz. Also das, was davon übrig ist.\nDie Nägel hab ich mir schon alle abgepult. Ich brauche was Flaches, Hartes." },
       { "label": "Mit der Münze aufschrauben", "has": "coin", "only_at": ["VP_ToiletLid"], "if": { "vent_grille": "closed" },
         "set": { "vent_grille": "open" },
-        "visual": {"flash": ["Use_CoinVent"], "flash_move": [0, 0, -0.1], "flash_seconds": 2.0}, "sfx": ["screw_turn"], "text": "Die Münze passt genau in die Schlitze. Eine Schraube nach der anderen …\nDas Gitter klappt runter, Staub rieselt mir ins Gesicht.\nDahinter: ein schwarzes Loch. Ganz hinten im Schacht glänzt etwas." },
+        "visual": {"flash": ["Use_CoinVent"], "flash_move": [0, 0, -0.1], "flash_seconds": 2.4, "flash_turn": 80, "flash_turn_from": 20}, "sfx": ["screw_turn"], "text": "Die Münze passt genau in die Schlitze. Eine Schraube nach der anderen …\nDas Gitter klappt runter, Staub rieselt mir ins Gesicht.\nDahinter: ein schwarzes Loch. Ganz hinten im Schacht glänzt etwas." },
       { "label": "Mit der Scherbe aufschrauben", "has": "mirror_shard", "only_at": ["VP_ToiletLid"], "if": { "vent_grille": "closed" },
         "set": { "vent_grille": "open" },
-        "visual": {"flash": ["Use_ShardVent"], "flash_move": [0, 0, -0.1], "flash_seconds": 2.0}, "sfx": ["screw_turn"], "text": "Die Spitze der Scherbe passt in die Schlitze. Ganz vorsichtig, Schraube für Schraube …\nDas Gitter klappt runter, Staub rieselt mir ins Gesicht.\nDahinter: ein schwarzes Loch. Ganz hinten im Schacht glänzt etwas." },
+        "visual": {"flash": ["Use_ShardVent"], "flash_move": [0, 0, -0.1], "flash_seconds": 2.4, "flash_turn": 80, "flash_turn_from": 20}, "sfx": ["screw_turn"], "text": "Die Spitze der Scherbe passt in die Schlitze. Ganz vorsichtig, Schraube für Schraube …\nDas Gitter klappt runter, Staub rieselt mir ins Gesicht.\nDahinter: ein schwarzes Loch. Ganz hinten im Schacht glänzt etwas." },
       { "label": "Hineingreifen", "only_at": ["VP_ToiletLid"], "if": { "vent_grille": "open", "vent_note": "inside" },
         "sfx": ["vent_reach"], "text": "Ich strecke den Arm in den Schacht, bis zur Schulter.\nNichts. Das Glänzende liegt noch eine Handbreit weiter hinten." },
       { "label": "Mit der Klobürste angeln", "has": "toilet_brush", "only_at": ["VP_ToiletLid"],
         "if": { "vent_grille": "open", "vent_note": "inside", "ceiling_lamp": "ok" },
-        "set": { "vent_note": "taken", "ceiling_lamp": "damaged", "toilet_lid": "broken" }, "do": "goto", "target": "VP_Center",
+        "set": { "vent_note": "taken" },
+        "steps": [ { "label": "", "at_line": 1, "set": { "ceiling_lamp": "damaged" } },
+                   { "label": "", "at_line": 2, "set": { "toilet_lid": "broken" }, "do": "goto", "target": "VP_Center" } ],
         "give": ["paperclip"],
         "visual": {"flash": ["Use_BrushVent"], "flash_move": [0, 0, -0.12], "flash_seconds": 1.4}, "sfx": ["vent_poke"], "text": "Ich schiebe die Bürste in den Schacht und ziehe vorsichtig zurück. Staub, eine tote Fliege … eine Büroklammer. Mit Kulleraugen. Sie guckt mich an.\nBeim Rausziehen schwingt der Stiel zurück – gegen die Deckenleuchte. Knack. Das Licht wird trüb und grünlich.\nUnd unter meinen Füßen: noch ein Knack. Ein lauterer. Ich springe runter – gerade noch rechtzeitig." },
       { "label": "Mit der Klobürste angeln", "has": "toilet_brush", "only_at": ["VP_ToiletLid"],
         "if": { "vent_grille": "open", "vent_note": "inside", "ceiling_lamp": "damaged" },
-        "set": { "vent_note": "taken", "toilet_lid": "broken" }, "do": "goto", "target": "VP_Center",
+        "set": { "vent_note": "taken" },
+        "steps": [ { "label": "", "at_line": 2, "set": { "toilet_lid": "broken" }, "do": "goto", "target": "VP_Center" } ],
         "give": ["paperclip"],
         "visual": {"flash": ["Use_BrushVent"], "flash_move": [0, 0, -0.12], "flash_seconds": 1.4}, "sfx": ["vent_poke"], "text": "Ich schiebe die Bürste in den Schacht, diesmal mit Abstand zur Lampe. Staub, eine tote Fliege …\nund eine Büroklammer. Jemand hat ihr Kulleraugen aufgeklebt. Sie guckt mich an.\nUnter meinen Füßen knackt es. Laut. Ich springe runter – gerade noch rechtzeitig." },
       { "label": "Mit dem Pümpel angeln", "has": "plunger", "only_at": ["VP_ToiletLid"],

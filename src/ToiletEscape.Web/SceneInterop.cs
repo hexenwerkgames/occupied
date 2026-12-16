@@ -31,6 +31,7 @@ public static class RoomRules
         ["tile_cracks"] = "Gesprungene Fliese",
         ["soap_wall"] = "Seife (in der Wand)",
         ["brick_wall"] = "Backsteinwand",
+        ["plaster_rubble"] = "Putzbrocken",
         ["ceiling_lamp@damaged"] = "Kaputte Deckenleuchte",
         ["door@open"] = "Offene Tür",
         ["toilet"] = "WC",

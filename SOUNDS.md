@@ -1,4 +1,4 @@
-# Soundliste – Besetzt
+# Soundliste – Out of Order
 
 Alle Sounds sind Slots in `src/ToiletEscape.Web/wwwroot/audio/audio.json`. Jeder Slot hat eine stumme Platzhalter-Datei
 (`wwwroot/audio/ambient/<slot>.mp3` bzw. `wwwroot/audio/sfx/<slot>.mp3`). Zum Einbauen die Datei gleichen Namens überschreiben
@@ -130,5 +130,6 @@ Zwei Lautstärkeregler (Settings): **Ambient** (alle Loops, inkl. Radiomusik) un
 | `ui_item_get` | Item erhalten | Kleiner positiver Ton oder Taschen-Rascheln. |
 | `ui_dialog_next` | Dialog weiterblättern | Sehr leiser Tick. |
 | `ui_dialog_close` | Dialog schließen | Sehr leiser Tick, tiefer. |
+| `ui_wet_touch` | UI berühren mit nassen Händen | Nasser Finger auf Glas/Display: leises Patschen oder Quietschen. |
 | `ending_sting` | Ende erreicht | Kurzer Abschluss-Jingle, trocken-humorvoll. |
 | `game_over_sting` | Game Over (ertrunken) | Kurzer dumpfer Abschluss, Blubbern. |

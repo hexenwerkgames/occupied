@@ -86,6 +86,15 @@ def material(name, color, roughness, metallic=0.0):
     return m
 
 
+def recolored(objs, name, color, roughness):
+    """Icon-only material: under the bright icon lights the pale scene colour reads almost white."""
+    m = material(name, color, roughness)
+    for o in objs:
+        o.data.materials.clear()
+        o.data.materials.append(m)
+    return objs
+
+
 def bm_to_obj(name, bm, mats, smooth=True):
     me = bpy.data.meshes.new(PREFIX + name)
     bm.to_mesh(me)
@@ -173,7 +182,8 @@ def paperclip():
     white = material("EyeWhite", (0.95, 0.95, 0.93), 0.25)
     black = material("EyePupil", (0.01, 0.01, 0.01), 0.3)
     objs = [clip]
-    for i, (x, y, px, py) in enumerate(((-2.5, 0.2, 0.9, -1.1), (3.8, 0.2, -0.6, -1.3))):
+    # as on the clip at the flush button (edit 051): side by side across the clip, pupils slid down (+x)
+    for i, (x, y, px, py) in enumerate(((-0.5, -4.6, 1.3, 0.6), (-0.5, 4.6, 0.9, -0.7))):
         bm = bmesh.new()
         bmesh.ops.create_cone(bm, cap_ends=True, segments=32, radius1=4.2 * mm, radius2=4.0 * mm, depth=1.4 * mm,
                               matrix=Matrix.Translation(Vector((x, y, 1.1)) * mm))
@@ -346,7 +356,8 @@ ITEMS = {
     "coin":          dict(build=lambda: [from_scene("Coin_50ct")], rot=(38, -12, 0), elev=30),   # face towards the camera, not mirroring the key light
     # flat, turned diagonally (the scene soap is already turned -30 deg, edit 032) and tipped up a little:
     # top face and rounded edges read as a bar of soap
-    "soap":          dict(build=lambda: [from_scene("Soap")], flat=True, rot=(-12, 8, 70), elev=42),
+    "soap":          dict(build=lambda: recolored([from_scene("Soap")], "Soap", (0.30, 0.52, 0.16), 0.35),
+                          flat=True, rot=(-12, 8, 70), elev=42),
     "wood_splinter": dict(build=wood_splinter, long="start"),
     "toilet_brush":  dict(build=lambda: [from_scene("Brush_Handle"), from_scene("Brush_Knob"),
                                          from_scene("Brush_Head")], long="ICON_Brush_Head"),
@@ -355,7 +366,7 @@ ITEMS = {
     "paper_towels":  dict(build=lambda: [from_scene("TrashBin_Contents", {"M_CrumpledPaper"})], rot=(0, 0, 0)),
     "coffee_cup":    dict(build=lambda: [from_scene("TrashBin_Contents", {"M_MugClay", "M_MugGlaze"})],
                           rot=(0, 0, 0), upright=True, elev=22),
-    "paperclip":     dict(build=paperclip, rot=(0, 0, 20), elev=62),
+    "paperclip":     dict(build=paperclip, rot=(0, 0, -78), elev=62),   # upright, loop end at the top
     "hair_tie":      dict(build=hair_tie, rot=(0, 0, 0), elev=60),
     "toilet_paper":  dict(build=lambda: [from_scene("ToiletPaperRoll")], rot=(0, 0, 30)),
     "mirror_shard":  dict(build=mirror_shard, rot=(0, 0, 35), flat=True, elev=75, fov=36, mirror=True),
