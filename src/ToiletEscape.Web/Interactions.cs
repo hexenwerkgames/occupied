@@ -24,6 +24,7 @@ public sealed record VisualSpec(
     [property: JsonPropertyName("close")] string[]? Close = null,
     [property: JsonPropertyName("play")] string[]? Play = null,
     [property: JsonPropertyName("watch")] double[]? Watch = null,
+    [property: JsonPropertyName("watch_stay")] bool? WatchStay = null,
     [property: JsonPropertyName("yank")] string[]? Yank = null,
     [property: JsonPropertyName("tug")] string[]? Tug = null,
     [property: JsonPropertyName("tug_scale")] double? TugScale = null,
@@ -47,9 +48,21 @@ public sealed record VisualSpec(
     [property: JsonPropertyName("rattle")] string[]? Rattle = null,
     [property: JsonPropertyName("rattle_move")] double[]? RattleMove = null,
     [property: JsonPropertyName("rattle_delay")] double? RattleDelay = null,
+    [property: JsonPropertyName("handle")] string[]? Handle = null,
+    [property: JsonPropertyName("handle_pivot")] string? HandlePivot = null,
+    [property: JsonPropertyName("handle_axis")] double[]? HandleAxis = null,
+    [property: JsonPropertyName("handle_deg")] double? HandleDeg = null,
+    [property: JsonPropertyName("handle_tries")] int? HandleTries = null,
     [property: JsonPropertyName("sfx")] string[]? Sfx = null,
     [property: JsonPropertyName("ambient")] Dictionary<string, double>? Ambient = null,
     [property: JsonPropertyName("wet")] string? Wet = null);
+
+/// <summary>One beat of the game intro (after the start click): wait, then sounds, visual and a line.</summary>
+public sealed record IntroBeat(
+    [property: JsonPropertyName("delay")] double Delay = 0,
+    [property: JsonPropertyName("text")] string? Text = null,
+    [property: JsonPropertyName("sfx")] string[]? Sfx = null,
+    [property: JsonPropertyName("visual")] VisualSpec? Visual = null);
 
 /// <summary>One line of the ending's damage report, shown when its state conditions hold.</summary>
 public sealed record EndingLine(
@@ -158,6 +171,10 @@ public sealed class InteractionBook
     [JsonPropertyName("items")] public Dictionary<string, ItemInfo> Items { get; init; } = [];
     [JsonPropertyName("visuals")] public Dictionary<string, Dictionary<string, VisualSpec>> Visuals { get; init; } = [];
     [JsonPropertyName("default_actions")] public ObjectAction[] DefaultActions { get; init; } = [];
+    /// <summary>Played once after the start click: the player says something and tries the door.</summary>
+    [JsonPropertyName("intro")] public IntroBeat[] Intro { get; init; } = [];
+    /// <summary>Lines for an item tried on an object it does nothing for (rotating).</summary>
+    [JsonPropertyName("use_fail")] public string[] UseFail { get; init; } = [];
     [JsonPropertyName("ending")] public Ending Ending { get; init; } = new();
     [JsonPropertyName("game_over")] public Ending GameOver { get; init; } = new();
     [JsonPropertyName("damage")] public DamageScore Damage { get; init; } = new();

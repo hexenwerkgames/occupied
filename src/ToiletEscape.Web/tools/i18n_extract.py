@@ -15,7 +15,7 @@ WEB = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(WEB, "wwwroot", "data")
 I18N = os.path.join(WEB, "wwwroot", "i18n")
 LANGS = ["en", "fr"]
-TEXT_KEYS = {"label", "text", "name", "back_label", "title", "next", "restart", "report_title", "footer"}
+TEXT_KEYS = {"label", "text", "name", "back_label", "title", "next", "restart", "report_title", "footer", "use_fail"}
 
 
 def lines_of(s):

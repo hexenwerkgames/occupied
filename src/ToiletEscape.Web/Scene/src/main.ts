@@ -91,6 +91,7 @@ export interface VisualDto {
   close?: string[];
   play?: string[];   // baked glTF animations (Blender NLA track name); instant = jump to the end
   watch?: number[];  // animated only: the camera turns to this point (Blender coordinates)
+  watch_stay?: boolean; // the camera stays there (no look back), e.g. the intro turning to the door
   yank?: string[];   // nodes are ripped upwards, then hidden (instant: just hidden)
   tug?: string[];    // nodes jerk up a little and settle back (animated only)
   tug_scale?: number; // tug strength, 1 = default (e.g. 0.1: something stuck that barely gives)
@@ -114,6 +115,11 @@ export interface VisualDto {
   rattle?: string[];     // animated only: nodes shake along rattle_move and settle (a blocked door jolting)
   rattle_move?: number[]; // Blender vector (m), default 6 mm along x
   rattle_delay?: number;  // seconds before the rattle (the rest of the visual starts at once)
+  handle?: string[];      // animated only: door handle parts pushed down about the pivot and sprung back
+  handle_pivot?: string;  // node on the turning axis (rose / neck), default: the first handle node
+  handle_axis?: number[]; // Blender vector of the turning axis (default x: the door sits in the west wall)
+  handle_deg?: number;    // how far down, default 38
+  handle_tries?: number;  // presses in a row (2 = rattling at a locked door), default 1
   sfx?: string[];         // animated only: one-shot sounds (slots in wwwroot/audio/audio.json), after delay
   ambient?: Record<string, number>; // ambient loops -> level (0 = off); instant when not animated
   wet?: "clean" | "room" | "toilet"; // animated only: the hands get wet (UI touches leave drops; toilet = its tint)
@@ -131,6 +137,25 @@ interface Motion {
   turnFrom?: number; // flash: constant offset angle (rad)
   axis?: Vector3;
   baseRot?: Quaternion;
+}
+
+/** wwwroot/loader.js: loading screen with real progress (absent in tools that load the page differently). */
+interface LoaderApi {
+  room(): Promise<Uint8Array | null>;
+  progress(name: string, loaded: number, total: number): void;
+  prep(f: number, compiling?: boolean): void;
+}
+const loaderApi = () => (window as unknown as { toiletLoader?: LoaderApi }).toiletLoader;
+
+interface HandleMotion {
+  node: TransformNode;
+  basePos: Vector3;
+  baseRot: Quaternion;
+  pivot: Vector3;   // parent space
+  axis: Vector3;    // parent space, sign chosen so that the lever goes down
+  deg: number;
+  tries: number;
+  t: number;
 }
 
 export interface PickDto {
@@ -210,6 +235,10 @@ const PLUNGE_PUSHES = PLUNGE_STROKES * PLUNGE_STROKE;
 const FLASH_SECONDS = 2.2;
 const FLASH_SLIDE = 0.35;     // in / out
 const RATTLE_SECONDS = 0.6;
+const HANDLE_DOWN = 0.14;     // door handle: push down
+const HANDLE_HOLD = 0.22;     // held down (and tugged)
+const HANDLE_UP = 0.3;        // spring back
+const HANDLE_GAP = 0.08;      // between two tries
 const MOTION_SECONDS: Record<string, number> = { yank: YANK_SECONDS + YANK_HOLD, tug: TUG_SECONDS,
                          plunge: PLUNGE_PUSHES + PLUNGE_LIFT + PLUNGE_HOLD,
                          carry: PLUNGE_PUSHES + PLUNGE_LIFT + PLUNGE_HOLD };
@@ -370,6 +399,7 @@ class ToiletViewer {
   private tints = new Map<AbstractMesh, { original: Color3; from: Color3; to: Color3; t: number;
                                           alpha0: number; alphaFrom: number; alphaTo: number }>();
   private motions: Motion[] = [];
+  private handles: HandleMotion[] = [];
   private water: WaterFx | null = null;
   private stream: FaucetStream | null = null;
   private overflow: FaucetStream | null = null;
@@ -443,8 +473,16 @@ class ToiletViewer {
   }
 
   async load(url: string): Promise<ViewpointDto[]> {
+    // the loading screen already downloads the room (in parallel with the runtime); else load the URL here.
     // explicit extension: the URL may carry a cache-busting query string
-    await AppendSceneAsync(url, this.scene, { pluginExtension: ".glb" });
+    const loader = loaderApi();
+    const bytes = loader ? await loader.room() : null;
+    if (bytes) await AppendSceneAsync(bytes, this.scene, { pluginExtension: ".glb" });
+    else {
+      await AppendSceneAsync(url, this.scene, { pluginExtension: ".glb",
+        onProgress: (e) => loader?.progress("room", e.loaded, e.lengthComputable ? e.total : 0) });
+    }
+    loader?.prep(0.3);
     this.root = this.scene.getMeshByName("__root__");
 
     this.collectViewpoints();
@@ -469,6 +507,7 @@ class ToiletViewer {
 
     this.scene.onBeforeRenderObservable.add(() => this.update(this.engine.getDeltaTime() / 1000));
     this.engine.runRenderLoop(() => this.scene.render());
+    loader?.prep(0.5, true);
 
     // Keep the loading screen up until the room renders completely (cap: never hang forever)
     await Promise.race([this.envReady, new Promise((r) => setTimeout(r, ENV_READY_TIMEOUT_MS))]);
@@ -573,9 +612,10 @@ class ToiletViewer {
   }
 
   /** Turns the head (not the position) towards a point, e.g. something that is falling down. */
-  watch(target: number[]) {
+  watch(target: number[], stay = false) {
     // look back to where the player was looking before, once the event is over
-    if (!this.watchReturn) {
+    if (stay) this.watchReturn = null;
+    else if (!this.watchReturn) {
       this.watchReturn = { yaw: this.tween ? this.tween.toYaw : this.yaw, pitch: this.tween ? this.tween.toPitch : this.pitch };
     }
     this.watchReturnAt = performance.now() / 1000 + WATCH_SECONDS + WATCH_HOLD;
@@ -663,7 +703,7 @@ class ToiletViewer {
       this.lamp.color = new Color3(r ?? 1, g ?? 1, b ?? 1);
       this.lamp.shift = shift ?? 0;
     }
-    if (animate && v.watch) this.watch(v.watch);
+    if (animate && v.watch) this.watch(v.watch, v.watch_stay);
     if (animate && v.stagger) { this.staggerT = 0; this.staggerStrength = v.stagger; }
     for (const [names, kind] of [[v.yank, "yank"], [v.tug, "tug"], [v.plunge, "plunge"], [v.carry, "carry"]] as const) {
       for (const name of names ?? []) for (const n of byName(name)) {
@@ -690,6 +730,7 @@ class ToiletViewer {
       window.setTimeout(() => this.applyVisual(later, true), v.rattle_delay * 1000);
       v = { ...v, rattle: undefined };
     }
+    if (animate && v.handle?.length) this.pressHandle(v, byName);
     for (const [names, kind] of [[v.flash, "flash"], [v.rattle, "rattle"]] as const) {
       for (const name of names ?? []) for (const n of byName(name)) {
         if (!(n instanceof TransformNode)) continue;
@@ -828,6 +869,69 @@ class ToiletViewer {
     m.position.y = lerpTable("level_z") + Math.max(0, t - 1);
     m.scaling.x = lerpTable("level_rx");
     m.scaling.z = lerpTable("level_ry");
+  }
+
+  /** Door handle pushed down (and sprung back) about its rose: turn in the parent's space through the pivot. */
+  private pressHandle(v: VisualDto, byName: (name: string) => Node[]) {
+    const nodes = v.handle!.flatMap(byName).filter((n): n is TransformNode => n instanceof TransformNode);
+    if (!nodes.length) return;
+    const pivotNode = (v.handle_pivot ? byName(v.handle_pivot)[0] : nodes[0]) as TransformNode | undefined;
+    const parent = nodes[0].parent as TransformNode | null;
+    const pw = parent ? parent.computeWorldMatrix(true) : Matrix.Identity();
+    const inv = pw.clone().invert();
+    const aw = this.blenderToWorld(v.handle_axis ?? [1, 0, 0]).subtract(this.blenderToWorld([0, 0, 0]));
+    let axis = Vector3.TransformNormal(aw, inv).normalize();
+    // a press that is still running: start from its rest pose, not the pushed one
+    const rest = (n: TransformNode) => {
+      const h = this.handles.find((m) => m.node === n);
+      return { pos: h?.basePos ?? n.position.clone(),
+               rot: h?.baseRot ?? n.rotationQuaternion?.clone() ?? Quaternion.FromEulerVector(n.rotation) };
+    };
+    const pivot = pivotNode ? rest(pivotNode).pos.clone() : rest(nodes[0]).pos.clone();
+    // down = the lever's free end (its origin sits off the axis) drops in world space
+    const lever = nodes.map((n) => rest(n).pos).find((p) => Vector3.Distance(p, pivot) > 0.005);
+    if (lever) {
+      const tryTurn = (a: Vector3) => {
+        const off = lever.subtract(pivot);
+        const turned = pivot.add(off.applyRotationQuaternion(Quaternion.RotationAxis(a, 0.3)));
+        return Vector3.TransformCoordinates(turned, pw).y;
+      };
+      if (tryTurn(axis) > tryTurn(axis.negate())) axis = axis.negate();
+    }
+    for (const n of nodes) {
+      const r = rest(n);
+      this.handles = this.handles.filter((m) => m.node !== n);
+      this.handles.push({ node: n, basePos: r.pos, baseRot: r.rot, pivot, axis, deg: v.handle_deg ?? 38,
+                          tries: Math.max(1, v.handle_tries ?? 1), t: 0 });
+    }
+  }
+
+  private updateHandles(dt: number) {
+    const one = HANDLE_DOWN + HANDLE_HOLD + HANDLE_UP;
+    for (const h of this.handles) {
+      h.t += dt;
+      const i = Math.floor(h.t / (one + HANDLE_GAP));
+      const t = h.t - i * (one + HANDLE_GAP);
+      let k = 0;
+      if (i < h.tries && t < one) {
+        if (t < HANDLE_DOWN) k = 1 - Math.pow(1 - t / HANDLE_DOWN, 3);
+        else if (t < HANDLE_DOWN + HANDLE_HOLD) {
+          // against the stop: a small tug while held
+          k = 1 - 0.06 * Math.sin((Math.PI * (t - HANDLE_DOWN)) / HANDLE_HOLD);
+        } else {
+          // spring back with a slight overshoot
+          const u = (t - HANDLE_DOWN - HANDLE_HOLD) / HANDLE_UP;
+          k = Math.cos(u * Math.PI * 1.5) * Math.exp(-3.2 * u);
+          if (u > 0.98) k = 0;
+        }
+      }
+      const q = Quaternion.RotationAxis(h.axis, (k * h.deg * Math.PI) / 180);
+      h.node.position.copyFrom(h.pivot.add(h.basePos.subtract(h.pivot).applyRotationQuaternion(q)));
+      h.node.rotationQuaternion = q.multiply(h.baseRot);
+    }
+    const total = (n: HandleMotion) => n.tries * (one + HANDLE_GAP);
+    for (const h of this.handles) if (h.t >= total(h)) { h.node.position.copyFrom(h.basePos); h.node.rotationQuaternion = h.baseRot.clone(); }
+    this.handles = this.handles.filter((h) => h.t < total(h));
   }
 
   /** Plunger and the like: ripped up (then gone) or a short jerk. Local y = up in glTF space. */
@@ -1681,6 +1785,7 @@ class ToiletViewer {
     for (const [name, step] of [["hinges", () => this.updateHinges(dt)], ["levels", () => this.updateLevels(dt)],
                                  ["tints", () => this.updateTints(dt)], ["focus", () => this.updateFocusPulse(dt)],
                                  ["motions", () => this.updateMotions(dt)], ["presses", () => this.updatePresses(dt)],
+                                 ["handles", () => this.updateHandles(dt)],
                                  ["water", () => this.water?.update(dt, this.eyePos, this.yaw, this.toiletInfo())],
                                  ["stream", () => { this.stream?.update(dt); this.overflow?.update(dt); }]] as const) {
       try { step(); } catch (err) { this.reportOnce(name, err); }

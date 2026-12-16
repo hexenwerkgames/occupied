@@ -181,52 +181,125 @@ html, body {
     top: 0.5rem;
 }
 
-.loading-progress {
+/* --- loading screen (index.html + loader.js) and start screen ---------- */
+
+.loader {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    background: #0b0b0b;
+    transition: opacity 0.6s ease;
+}
+
+.loader-hidden {
+    opacity: 0;
+    pointer-events: none;
+}
+
+.loader-title {
+    color: #e8c15a;
+    font-size: 1.6rem;
+    letter-spacing: 0.08em;
+}
+
+.loader-bar {
+    width: min(320px, 70vw);
+    height: 3px;
+    background: rgba(255, 255, 255, 0.12);
+    overflow: hidden;
+}
+
+.loader-fill {
+    width: 100%;
+    height: 100%;
+    background: #e8c15a;
+    transform: scaleX(0);
+    transform-origin: left;
+}
+
+.loader-pct {
+    color: #8d8a83;
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.start-screen {
     position: absolute;
-    display: block;
-    width: 8rem;
-    height: 8rem;
-    inset: 20vh 0 auto 0;
-    margin: 0 auto;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 26px;
+    background: rgba(8, 8, 8, 0.78);
+    animation: start-in 0.6s ease-out;
 }
 
-.loading-progress circle {
-    fill: none;
-    stroke: #333;
-    stroke-width: 0.6rem;
-    transform-origin: 50% 50%;
-    transform: rotate(-90deg);
+.start-title {
+    color: #e8c15a;
+    font-size: 1.6rem;
+    letter-spacing: 0.08em;
 }
 
-.loading-progress circle:last-child {
-    stroke: #e8c15a;
-    stroke-dasharray: calc(3.141 * var(--blazor-load-percentage, 0%) * 0.8), 500%;
-    transition: stroke-dasharray 0.05s ease-in-out;
+.start-button {
+    min-height: 48px;
+    padding: 0 30px;
+    border: 1px solid rgba(255, 214, 120, 0.55);
+    border-radius: 24px;
+    background: rgba(255, 255, 255, 0.06);
+    color: #f2efe8;
+    font: inherit;
+    font-size: 1.05rem;
+    cursor: pointer;
 }
 
-.loading-progress-text {
-    position: absolute;
-    text-align: center;
-    font-weight: bold;
-    inset: calc(20vh + 3.25rem) 0 auto 0.2rem;
+.start-button:hover,
+.start-button:focus-visible {
+    background: rgba(255, 255, 255, 0.16);
+    outline: none;
 }
 
-.loading-progress-text:after {
-    content: var(--blazor-load-percentage-text, "Loading");
+@keyframes start-in {
+    from { opacity: 0; }
+    to   { opacity: 1; }
 }
+
+/* --- text panels (dialog, action menu): a dark band that fades out to the left and right,
+   blurring the room behind it. The mask fades background, blur and border lines together. -------- */
+
+.hud-dialog,
+.hud-menu {
+    background:
+        linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.16) 30%, rgba(255, 255, 255, 0.16) 70%, transparent) top / 100% 1px no-repeat,
+        linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.10) 30%, rgba(255, 255, 255, 0.10) 70%, transparent) bottom / 100% 1px no-repeat,
+        rgba(8, 8, 8, 0.52);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 17%, #000 83%, transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 17%, #000 83%, transparent);
+    border: none;
+    border-radius: 0;
+}
+
+/* no prefers-reduced-transparency fallback on purpose: Windows reports it whenever "transparency effects"
+   are off, and the blur is part of the look (user decision) */
 
 /* Player comment: bottom centre, above the viewpoint buttons. Click closes it. */
 .hud-dialog {
     left: 50%;
     bottom: calc(84px + env(safe-area-inset-bottom));
     transform: translateX(-50%);
-    width: min(640px, calc(100vw - 40px));
+    --band: min(860px, 100vw);
+    width: var(--band);
     box-sizing: border-box;
-    padding: 14px 22px;
-    background: rgba(12, 12, 12, 0.82);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    border-radius: 8px;
+    padding: 16px max(20px, calc(var(--band) * 0.17));   /* text inside the unfaded middle (% would be of the viewport) */
     color: #f2efe8;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
     font-size: 1.15rem;
     line-height: 1.45;
     text-align: center;
@@ -324,44 +397,132 @@ html, body {
     background: rgba(40, 40, 40, 0.9);
 }
 
+/* docked to the bottom edge (no gap below), slides in from below; the safe area becomes inner padding */
 .hud-menu {
     left: 50%;
-    bottom: calc(16px + env(safe-area-inset-bottom));
+    bottom: 0;
     transform: translateX(-50%);
-    width: min(720px, calc(100vw - 40px));
+    /* full width: room for all actions in one row; the edges fade over a fixed width */
+    --fade: min(15vw, 200px);
+    width: 100vw;
     box-sizing: border-box;
-    padding: 10px 14px 12px;
-    background: rgba(12, 12, 12, 0.85);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    border-radius: 10px;
+    padding: 12px var(--fade) calc(16px + env(safe-area-inset-bottom));
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent);
     text-align: center;
-    animation: menu-in 0.2s ease-out;
+    /* only the top hairline: the band runs into the screen edge */
+    background:
+        linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.16) 30%, rgba(255, 255, 255, 0.16) 70%, transparent) top / 100% 1px no-repeat,
+        rgba(8, 8, 8, 0.52);
+    animation: menu-in 0.32s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .menu-title {
     color: #e8c15a;
-    font-size: 0.95rem;
-    margin-bottom: 8px;
+    font-size: 1.2rem;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    margin-bottom: 10px;
     padding: 0 48px;   /* room for the close button */
 }
 
+/* verbs in one row (item actions live on the items, so the menu stays short); phones: a list, see below.
+   Inline grid with 1fr columns: every button as wide as the widest label (capped by max-width, longer
+   labels wrap inside), all the same height. */
 .menu-actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
+    display: inline-grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
     gap: 8px;
 }
 
 .menu-action {
-    min-height: 44px;
-    padding: 0 18px;
-    border: 1px solid rgba(255, 255, 255, 0.25);
-    border-radius: 22px;
+    min-width: 7.5rem;
+    max-width: 10.5rem;
+    min-height: 46px;
+    padding: 6px 14px;
+    line-height: 1.2;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    border-radius: 9px;   /* same corners as the item slots */
     background: rgba(255, 255, 255, 0.08);
     color: #f2efe8;
     font: inherit;
     font-size: 1rem;
     cursor: pointer;
+}
+
+/* "use item with": every item can be tried; none is highlighted (no hints) */
+.menu-use {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.menu-use-label {
+    color: #a9a59c;
+    font-size: 0.85rem;
+    white-space: nowrap;
+}
+
+.menu-items {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+}
+
+.menu-item {
+    width: 50px;
+    height: 50px;
+    display: grid;
+    place-items: center;
+    padding: 3px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.06);
+    color: #f2efe8;
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s, transform 0.15s;
+}
+
+.menu-item:hover {
+    background: rgba(255, 255, 255, 0.16);
+    border-color: rgba(255, 214, 120, 0.7);
+    transform: translateY(-2px);
+}
+
+.menu-item.focused {
+    border-color: rgba(255, 214, 120, 0.9);
+    box-shadow: 0 0 0 2px rgba(255, 214, 120, 0.35);
+}
+
+/* phones: verbs as a list (full-width rows) instead of a scrolling row; the edges fade less */
+@media (max-width: 640px) {
+    .hud-menu {
+        --fade: 24px;
+        padding-top: 12px;
+    }
+    .menu-actions {
+        display: grid;
+        grid-auto-flow: row;
+        gap: 6px;
+    }
+    .menu-action {
+        max-width: none;
+    }
+    .menu-use {
+        flex-direction: column;
+        gap: 8px;
+    }
+    .menu-item {
+        width: 42px;
+        height: 42px;
+        padding: 2px;
+    }
 }
 
 .menu-action:hover {
@@ -374,37 +535,19 @@ html, body {
     box-shadow: 0 0 0 2px rgba(255, 214, 120, 0.35);
 }
 
-/* key hint (1-9 / Esc); hidden on touch screens */
-.menu-key {
-    display: inline-block;
-    min-width: 1.4em;
-    margin-right: 0.5em;
-    padding: 0 0.3em;
-    border-radius: 4px;
-    background: rgba(255, 255, 255, 0.14);
-    color: #cfcabe;
-    font-size: 0.8em;
-    text-align: center;
-}
-
-@media (hover: none) {
-    .menu-key { display: none; }
-}
-
 /* close: top right corner, dim, no pill */
 .menu-close {
     position: absolute;
-    top: 2px;
-    right: 4px;
+    top: 4px;
+    right: max(8px, var(--fade, 0px));   /* inside the band, not in the faded edge */
     min-width: 44px;
     min-height: 40px;
     padding: 0 8px;
     border: 1px solid transparent;
     border-radius: 8px;
     background: none;
-    color: #9a968e;
+    color: #c9c5bc;
     font: inherit;
-    font-size: 0.9rem;
     cursor: pointer;
 }
 
@@ -417,12 +560,17 @@ html, body {
     border-color: rgba(255, 214, 120, 0.9);
 }
 
-.menu-close-x {
-    font-size: 1.05rem;
+.menu-close svg {
+    width: 22px;
+    height: 22px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.8;
+    stroke-linecap: round;
 }
 
 @keyframes menu-in {
-    from { opacity: 0; transform: translate(-50%, 8px); }
+    from { opacity: 0.4; transform: translate(-50%, 100%); }
     to   { opacity: 1; transform: translate(-50%, 0); }
 }
 
@@ -455,8 +603,16 @@ html, body {
     animation: slot-in 0.35s ease-out;
 }
 
-.slot.active {
+/* item in hand (tap in the bag): the next object clicked gets "use with"; tap again or Esc puts it back */
+.slot {
+    transition: transform 0.15s, border-color 0.15s, box-shadow 0.15s;
+}
+
+.slot.held {
     border-color: #e8c15a;
+    background: rgba(60, 50, 25, 0.75);
+    box-shadow: 0 0 0 2px rgba(232, 193, 90, 0.35), 0 6px 14px rgba(0, 0, 0, 0.45);
+    transform: translateY(-4px);
 }
 
 /* rendered item icons (blender/scripts/render_icons.py), transparent background */
@@ -480,15 +636,29 @@ html, body {
 }
 
 /* --- ending (win screen) --- */
+/* scrolls when the card is taller than the screen (phones, long reports); the card is centred with auto
+   margins, not align-items: a flex-centred card would be cut off at the top and unreachable by scrolling.
+   Padding keeps it out of notches, rounded corners and the home indicator (safe areas). */
 .ending {
     position: fixed; inset: 0; z-index: 50;
-    display: flex; align-items: center; justify-content: center;
+    display: flex;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+    box-sizing: border-box;
+    padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+             max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
     background: rgba(12, 12, 12, 0.82);
     animation: ending-in 1.6s ease-out both;
 }
 @keyframes ending-in { from { opacity: 0; } to { opacity: 1; } }
 .ending-card {
-    max-width: 34rem; margin: 1rem; padding: 2rem 2.2rem;
+    box-sizing: border-box;
+    width: min(34rem, 100%);
+    margin: auto;
+    padding: 2rem 2.2rem;
+    overflow-wrap: break-word;
     background: #1d1d1b; color: #e9e6df; border-radius: 10px;
     box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
     font-size: 1.02rem; line-height: 1.5;
@@ -505,10 +675,18 @@ html, body {
 .ending-footer { margin-top: 1.4rem; color: #a9a59c; white-space: pre-line; }
 .ending-damage { margin-top: 1.2rem; font-weight: 600; color: #e8a25a; }
 .ending-restart {
-    margin-top: 1rem; padding: 0.55rem 1.4rem; border: 1px solid #c9b27a; border-radius: 6px;
+    margin-top: 1rem; min-height: 44px; padding: 0.55rem 1.4rem; border: 1px solid #c9b27a; border-radius: 6px;
     background: transparent; color: #e9e6df; font-size: 1rem; cursor: pointer;
 }
 .ending-restart:hover { background: rgba(201, 178, 122, 0.15); }
+
+/* phones: less padding, smaller title, so more of the text fits without scrolling */
+@media (max-width: 480px), (max-height: 520px) {
+    .ending-card { padding: 1.3rem 1.2rem; font-size: 0.97rem; line-height: 1.45; }
+    .ending-card h1 { font-size: 1.45rem; margin-bottom: 0.7rem; }
+    .ending-report h1 { font-size: 1.08rem; }
+    .ending-restart { width: 100%; }
+}
 
 /* water close to the eyes: murky tint from below (steady, no flicker) */
 .underwater {
@@ -559,9 +737,11 @@ html, body {
 
 .settings {
     position: relative;
-    width: min(420px, calc(100vw - 32px));
-    max-height: calc(100vh - 32px);
+    box-sizing: border-box;
+    width: min(420px, calc(100vw - 32px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+    max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
     overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 22px 24px 24px;
     border: 1px solid rgba(255, 255, 255, 0.15);
     border-radius: 14px;
@@ -645,6 +825,35 @@ html, body {
 .settings-btn.danger {
     border-color: rgba(255, 130, 110, 0.8);
     background: rgba(255, 110, 90, 0.2);
+}
+
+.help-keys {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 8px 14px;
+    margin: 0 0 20px;
+    font-size: 15px;
+}
+
+.help-keys dt {
+    white-space: nowrap;
+}
+
+.help-keys dd {
+    margin: 0;
+    color: rgba(255, 255, 255, 0.8);
+}
+
+.help-keys kbd {
+    display: inline-block;
+    min-width: 1.4em;
+    padding: 1px 6px;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.08);
+    font: inherit;
+    font-size: 13px;
+    text-align: center;
 }
 
 .settings-confirm {

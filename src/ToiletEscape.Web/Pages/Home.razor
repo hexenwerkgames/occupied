@@ -17,7 +17,8 @@
     }
     else if (!ready)
     {
-        <div class="overlay-center">@L.T("loading")</div>
+        @* covered by the loading screen of index.html (loader.js) *@
+        <div class="overlay-center"></div>
     }
 
     @if (debug)
@@ -32,7 +33,8 @@
 
     @if (hover is not null)
     {
-        <div class="hud hud-hover">@L.C(RoomRules.LabelForObject(hover, game.Get(interactions.Resolve(hover))))</div>
+        var hoverLabel = L.C(RoomRules.LabelForObject(hover, game.Get(interactions.Resolve(hover))));
+        <div class="hud hud-hover">@(heldItem is { } held ? $"{L.C(interactions.ItemFor(held).Name)} → {hoverLabel}" : hoverLabel)</div>
     }
 
     @if (debug && picked is not null)
@@ -129,25 +131,60 @@
     {
         <div class="hud hud-menu">
             <div class="menu-title">@L.C(RoomRules.LabelForObject(menu.Interactable, game.Get(interactions.Resolve(menu.Interactable))))</div>
+            @{ var menuActions = MenuActions(); var menuItems = game.Inventory.ToList(); }
             <div class="menu-actions">
-                @{ var menuActions = MenuActions(); }
                 @for (var i = 0; i < menuActions.Count; i++)
                 {
                     var action = menuActions[i];
                     <button class="menu-action @(menuKeyboard && menuFocus == i ? "focused" : "")" @onclick="() => RunAction(action)">
-                        @if (i < 9) { <span class="menu-key">@(i + 1)</span> }@L.C(action.Label)
+                        @* keys 1-9 work without a badge; they are listed in the help (pause menu) *@
+                        @L.C(action.Label)
                     </button>
                 }
             </div>
+            @if (menuItems.Count > 0)
+            {
+                @* items: "use with this object" - every item can be tried, nothing gives the answer away *@
+                <div class="menu-use">
+                    <span class="menu-use-label">@L.T("menu.use")</span>
+                    <div class="menu-items">
+                        @for (var j = 0; j < menuItems.Count; j++)
+                        {
+                            var itemId = menuItems[j];
+                            var item = interactions.ItemFor(itemId);
+                            <button class="menu-item @(menuKeyboard && menuFocus == menuActions.Count + j ? "focused" : "")" @key="itemId"
+                                    title="@L.C(item.Name)" aria-label="@L.C(item.Name)" @onclick="() => UseItemFromMenu(itemId)">
+                                @if (item.Icon is { } icon && icon.EndsWith(".png"))
+                                {
+                                    <img class="slot-img" src="@icon" alt="" draggable="false" />
+                                }
+                                else
+                                {
+                                    <span class="slot-icon">@(item.Icon ?? item.Name[..1])</span>
+                                }
+                            </button>
+                        }
+                    </div>
+                </div>
+            }
             @* closing is not an action on the object: a quiet corner button, not a pill among the actions *@
-            <button class="menu-close @(menuKeyboard && menuFocus == menuActions.Count ? "focused" : "")" title="@L.T("close")" aria-label="@L.T("close")" @onclick="CancelMenu">
-                <span class="menu-close-x">✕</span>
+            <button class="menu-close @(menuKeyboard && menuFocus == menuActions.Count + menuItems.Count ? "focused" : "")" title="@L.T("close")" aria-label="@L.T("close")" @onclick="CancelMenu">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
             </button>
         </div>
     }
     else if (ready && View.Back is { } backTarget)
     {
         <button class="hud hud-back" @onclick="() => Back(backTarget)">▼ @(View.BackLabel is { } bl ? L.C(bl) : L.T("back"))</button>
+    }
+
+    @if (ready && !started && error is null)
+    {
+        @* one click before the intro: browsers play sound only after a user gesture, and the player is there *@
+        <div class="start-screen">
+            <div class="start-title">@L.T("page_title")</div>
+            <button class="start-button" @ref="startButton" @onclick="StartGame">@L.T("start")</button>
+        </div>
     }
 
     @if (ready && !settingsOpen)
@@ -169,7 +206,7 @@
             {
                 var item = interactions.ItemFor(id);
                 @* name only in the dialog on click/tap; aria-label keeps it for screen readers *@
-                <button class="slot @(id == selectedItem ? "active" : null)" @key="id" aria-label="@L.C(item.Name)" @onclick="() => ShowItem(id)">
+                <button class="slot @(id == heldItem ? "held" : null)" @key="id" aria-label="@L.C(item.Name)" aria-pressed="@(id == heldItem)" @onclick="() => ShowItem(id)">
                     @if (item.Icon is { } icon && icon.EndsWith(".png"))
                     {
                         <img class="slot-img" src="@icon" alt="" draggable="false" />
@@ -221,7 +258,7 @@
 
     private InteractionBook interactions = InteractionBook.Empty;
     private GameState game = new(new Dictionary<string, string>());
-    private string? selectedItem;
+    private string? heldItem;   // tapped in the bag: the next object clicked gets "use item with"
 
     private readonly WaterSim water = new();
     private double sentSink = -1, sentFloor = -1, sentToilet = -1, sentFloorToilet = -1;
@@ -255,19 +292,75 @@
             L.Changed += OnLanguageChanged;
             comments = CommentBook.Parse(await Http.GetStringAsync(CommentsUrl));
             interactions = InteractionBook.Parse(await Http.GetStringAsync(InteractionsUrl));
-            module = await JS.InvokeAsync<IJSObjectReference>("import", SceneModuleUrl);
+            module = await ImportScene();
             viewpoints = await module.InvokeAsync<List<ViewpointInfo>>("init", canvas, selfRef, RoomUrl);
             game = new GameState(interactions.InitialState);
             foreach (var (id, state) in game.All) await ApplyVisual(id, state, animate: false);
             foreach (var (key, level) in interactions.AmbientStart) Ambient(key, level, 0);
             ready = true;
             _ = WaterLoop(lifetime.Token);
+            await LoaderCall("done");
         }
         catch (Exception ex)
         {
             error = ex.Message;
+            await LoaderCall("fail");
         }
         StateHasChanged();
+        if (ready)
+        {
+            await Task.Delay(50);
+            try { await startButton.FocusAsync(); } catch { /* focus is a convenience */ }
+        }
+    }
+
+    /// <summary>Scene module from the loading screen's prefetch (one download, with progress); plain import without it.</summary>
+    private async Task<IJSObjectReference> ImportScene()
+    {
+        try { return await JS.InvokeAsync<IJSObjectReference>("toiletLoader.scene"); }
+        catch (JSException) { return await JS.InvokeAsync<IJSObjectReference>("import", SceneModuleUrl); }
+    }
+
+    private async Task LoaderCall(string fn)
+    {
+        try { await JS.InvokeVoidAsync("toiletLoader." + fn); }
+        catch (JSException) { /* no loading screen (test tools) */ }
+    }
+
+    // --- start & intro -------------------------------------------------------
+
+    private bool started;
+    private bool introRunning;
+    private ElementReference startButton;
+
+    private void StartGame()
+    {
+        if (started) return;
+        started = true;
+        Sfx("ui_click");
+        _ = PlayIntro();
+    }
+
+    /// <summary>Intro beats from interactions.de.json: the player says something and tries the door, in vain.</summary>
+    private async Task PlayIntro()
+    {
+        introRunning = true;
+        try
+        {
+            foreach (var beat in interactions.Intro)
+            {
+                if (beat.Delay > 0) await Task.Delay(TimeSpan.FromSeconds(beat.Delay));
+                if (shownEnding is not null) return;
+                foreach (var key in beat.Sfx ?? []) Sfx(key);
+                if (beat.Visual is not null && module is not null) await module.InvokeVoidAsync("applyVisual", beat.Visual, true);
+                if (beat.Text is not null) ShowDialog(beat.Text);
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        finally
+        {
+            introRunning = false;
+        }
     }
 
     private async Task GoTo(string name)
@@ -296,12 +389,19 @@
         if (nav == "pause")
         {
             if (settingsOpen) CloseSettings();
+            else if (heldItem is not null && menu is null) { heldItem = null; CloseDialog(); }
             else if (menu is not null) { menuOpenedAt = DateTime.MinValue; await CancelMenu(); }
             else OpenSettings();
             await InvokeAsync(StateHasChanged);
             return;
         }
         if (settingsOpen) return;
+        if (ready && !started)
+        {
+            if (nav is "enter" or "center") StartGame();
+            await InvokeAsync(StateHasChanged);
+            return;
+        }
         if (shownEnding is not null)
         {
             if (nav is "enter" or "center") Restart();
@@ -340,6 +440,10 @@
                 menuOpenedAt = DateTime.MinValue;
                 await CancelMenu();
                 break;
+            case "back" when heldItem is not null:
+                heldItem = null;
+                CloseDialog();
+                break;
             case "back" when View.Back is { } target:
                 await Back(target);
                 break;
@@ -364,13 +468,13 @@
     // --- action menu -------------------------------------------------------
 
     private List<ObjectAction> MenuActions() =>
-        menu is null ? [] : interactions.ActionsFor(menu.Interactable, currentViewpoint, game).ToList();
+        menu is null ? [] : interactions.ActionsFor(menu.Interactable, currentViewpoint, game).Where(a => a.Has is null).ToList();
 
     /// <summary>Menu by keyboard: 1-9 pick directly, arrows / A D (W S) move the focus, Enter or Space run it.</summary>
     private async Task<bool> OnMenuKey(string nav)
     {
         var actions = MenuActions();
-        var count = actions.Count + 1;   // + Abbrechen
+        var count = actions.Count + game.Inventory.Count + 1;   // verbs, items, close
         switch (nav)
         {
             case "left" or "up":
@@ -396,6 +500,7 @@
     {
         menuOpenedAt = DateTime.MinValue;   // the touch ghost-click guard is not needed for keys
         if (index < actions.Count) await RunAction(actions[index]);
+        else if (index - actions.Count < game.Inventory.Count) await UseItemFromMenu(game.Inventory[index - actions.Count]);
         else await CancelMenu();
     }
 
@@ -431,7 +536,12 @@
         if (!MenuArmed) return;
         var target = menu;
         await CloseMenu();
-        if (target is null || !action.OfferedAt(currentViewpoint, game)) return;
+        if (target is not null) await RunActionOn(target, action);
+    }
+
+    private async Task RunActionOn(PickInfo target, ObjectAction action)
+    {
+        if (!action.OfferedAt(currentViewpoint, game)) return;
         Sfx("ui_click");
         foreach (var key in action.Sfx ?? []) Sfx(key);
 
@@ -440,7 +550,6 @@
         var touched = action.Do == "look" ? null : await ApplyTouch(target.Interactable);
         if (action.Give is { Length: > 0 } given)
         {
-            selectedItem = given[^1];
             Sfx("ui_item_get");
         }
 
@@ -638,12 +747,54 @@
         }
     }
 
+    /// <summary>Tap in the bag: take the item in hand (name and text in the dialog), tap again to put it back.</summary>
     private void ShowItem(string id)
     {
         Sfx("ui_item_select");
-        selectedItem = id;
+        if (heldItem == id)
+        {
+            heldItem = null;
+            CloseDialog();
+            return;
+        }
+        heldItem = id;
         var item = interactions.ItemFor(id);
         ShowDialog(item.Text is null ? item.Name : $"{item.Name}\n{item.Text}");
+    }
+
+    /// <summary>Item tapped in the object's menu.</summary>
+    private async Task UseItemFromMenu(string item)
+    {
+        if (!MenuArmed) return;
+        var target = menu;
+        await CloseMenu();
+        heldItem = null;
+        if (target is not null) await UseItem(item, target);
+    }
+
+    /// <summary>"Use item with object": the object's action that needs this item, else a shrug.</summary>
+    private async Task UseItem(string item, PickInfo target)
+    {
+        // never two at once for one item (checked over the data); the first one wins
+        var action = interactions.ActionsFor(target.Interactable, currentViewpoint, game).FirstOrDefault(a => a.Has == item);
+        if (action is not null)
+        {
+            await RunActionOn(target, action);
+            return;
+        }
+        Sfx("ui_click");
+        ShowDialog(NextUseFail());
+    }
+
+    private int useFailIndex = -1;
+
+    private string? NextUseFail()
+    {
+        var lines = interactions.UseFail;
+        if (lines.Length == 0) return null;
+        if (useFailIndex < 0) useFailIndex = Random.Shared.Next(lines.Length);
+        useFailIndex = (useFailIndex + 1) % lines.Length;
+        return lines[useFailIndex];
     }
 
     private async Task ToggleLight(ChangeEventArgs e)
@@ -826,15 +977,24 @@
     }
 
     [JSInvokable]
-    public Task OnPicked(PickInfo pick)
+    public async Task OnPicked(PickInfo pick)
     {
+        if (!started || introRunning) return;
+        if (heldItem is { } item && menu is null)
+        {
+            heldItem = null;
+            if (module is not null) await module.InvokeVoidAsync("clearSelection");
+            await UseItem(item, pick);
+            await InvokeAsync(StateHasChanged);
+            return;
+        }
         picked = pick;
         if (menu is null) Sfx("ui_menu_open");
         menu = pick;
         menuFocus = 0;
         menuOpenedAt = DateTime.UtcNow;
         CloseDialog();
-        return InvokeAsync(StateHasChanged);
+        await InvokeAsync(StateHasChanged);
     }
 
     private bool wetCommentPending;
