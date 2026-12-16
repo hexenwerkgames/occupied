@@ -20,6 +20,7 @@ Zwei Lautstärkeregler (Settings): **Ambient** (alle Loops, inkl. Radiomusik) un
 | `faucet_running` | Wasserhahn auf | Wasserhahn läuft voll ins Waschbecken. Loop. |
 | `flush_running` | Spülung festgeklemmt | Dauerspülung: Wasser rauscht ununterbrochen in die Schüssel. Loop. |
 | `flood` | Boden steht unter Wasser | Leises Plätschern/Glucksen von stehendem Wasser im Raum, vereinzelte Tropfen. |
+| `fire_crackle` | Feuer im Mülleimer (Glut: leiser) | Brennendes Papier in einem Metalleimer: Knistern, leises Fauchen. Gleichmäßig, Loop. |
 
 ## Effekte – Spieler & Wasser
 
@@ -119,11 +120,23 @@ Zwei Lautstärkeregler (Settings): **Ambient** (alle Loops, inkl. Radiomusik) un
 | `light_off` | Licht geht aus (Bewegungsmelder) | Relais-Klick, Neonröhre aus. |
 | `light_on` | Licht geht an | Relais-Klick, Neonröhre startet (ohne Flackern). |
 
+## Effekte – Feuer & Strom
+
+| Slot | Wann | Beschreibung / Suchhinweis |
+|---|---|---|
+| `lighter_click` | Feuerzeug zünden | Einwegfeuerzeug: zwei, drei Reibrad-Klicks, dann leises Aufflammen. |
+| `fire_hiss` | Feuer wird von der Flut gelöscht | Wasser auf Glut: kurzes, kräftiges Zischen mit Dampf. |
+| `spark_bang` | Kurzschluss an der Steckdose | Lauter trockener Knall mit Funkenzischen. |
+| `breaker_trip` | Sicherung/FI fliegt raus | Fernes, dumpfes Klacken aus dem Sicherungskasten, danach Stille (Raumton aus). |
+| `spark_hiss` | Wasser erreicht die Steckdose | Knisterndes Zischen unter Wasser, kurz. |
+
 ## Effekte – UI
 
 | Slot | Wann | Beschreibung / Suchhinweis |
 |---|---|---|
 | `ui_click` | Menüeintrag gewählt | Kurzer, weicher UI-Klick. |
+| `cup_fill` | Tasse am Hahn oder im Klo füllen | Wasser plätschert in eine Keramiktasse, wird höher im Ton, kurz (1–2 s). |
+| `logo_drop` | Startbildschirm: „Order“ fällt vom Schild | Blechschild-Teil scheppert außerhalb des Bildes auf Fliesen, kurz, leicht hallig. |
 | `ui_menu_open` | Aktionsmenü öffnet | Leises Aufpoppen. |
 | `ui_menu_close` | Menü abbrechen (✕/Esc) | Leises Zuklappen. |
 | `ui_item_select` | Item im Inventar antippen | Kurzer Tick/Taschengeräusch. |

@@ -22,6 +22,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as C  # noqa: E402
 import build_room as B  # noqa: E402  (render helpers only; main() is guarded)
+import coin as COIN  # noqa: E402
 
 bpy = C.bpy
 import bmesh  # noqa: E402
@@ -348,12 +349,42 @@ def reflection_strip(cam, objs):
     return strip
 
 
+def coin_icon():
+    """Modelled coin (rim, raised border, stamped 50) at the scene coin's place, so staging stays the same."""
+    o = COIN.build(PREFIX + "Coin", bpy.data.materials["M_NordicGold"])
+    coll().objects.link(o)
+    o.matrix_world = Matrix.Translation(C.obj("Coin_50ct").matrix_world.translation)
+    C.smooth(o, 40)
+    return [o]
+
+
+def plunger_icon():
+    """In the room the stick leans against the wall, ~9 deg off the cup's axis: in the icon it sits straight."""
+    cup, stick = from_scene("Plunger_Cup"), from_scene("Plunger_Stick")
+    bpy.context.view_layer.update()
+    a, b = long_axis(world_verts([stick]))
+    bottom, top = (a, b) if a.z < b.z else (b, a)
+    c = centroid(world_verts([cup]))
+    q = (top - bottom).normalized().rotation_difference(Vector((0, 0, 1)))
+    seat = Vector((c.x, c.y, bottom.z))
+    transform_all([stick], Matrix.Translation(seat) @ q.to_matrix().to_4x4() @ Matrix.Translation(-bottom))
+    return [cup, stick]
+
+
+def lighter_icon():
+    """The lighter from the ashtray (edit 066), stood upright again (its local frame is upright)."""
+    o = from_scene("Ashtray_Lighter")
+    bpy.context.view_layer.update()
+    transform_all([o], C.obj("Ashtray_Lighter").matrix_world.inverted())
+    return [o]
+
+
 # --- item table ----------------------------------------------------------------------------------------
 # build: () -> objects; rot: extra euler (deg) after centring; long: head-part name (or True) for the
 # diagonal long-item pose; elev: camera elevation override (deg); fov: lens angle (deg)
 
 ITEMS = {
-    "coin":          dict(build=lambda: [from_scene("Coin_50ct")], rot=(38, -12, 0), elev=30),   # face towards the camera, not mirroring the key light
+    "coin":          dict(build=coin_icon, rot=(38, -12, 0), elev=30),   # face towards the camera, not mirroring the key light
     # flat, turned diagonally (the scene soap is already turned -30 deg, edit 032) and tipped up a little:
     # top face and rounded edges read as a bar of soap
     "soap":          dict(build=lambda: recolored([from_scene("Soap")], "Soap", (0.30, 0.52, 0.16), 0.35),
@@ -361,7 +392,7 @@ ITEMS = {
     "wood_splinter": dict(build=wood_splinter, long="start"),
     "toilet_brush":  dict(build=lambda: [from_scene("Brush_Handle"), from_scene("Brush_Knob"),
                                          from_scene("Brush_Head")], long="ICON_Brush_Head"),
-    "plunger":       dict(build=lambda: [from_scene("Plunger_Cup"), from_scene("Plunger_Stick")],
+    "plunger":       dict(build=plunger_icon,
                           long="ICON_Plunger_Cup"),
     "paper_towels":  dict(build=lambda: [from_scene("TrashBin_Contents", {"M_CrumpledPaper"})], rot=(0, 0, 0)),
     "coffee_cup":    dict(build=lambda: [from_scene("TrashBin_Contents", {"M_MugClay", "M_MugGlaze"})],
@@ -374,6 +405,7 @@ ITEMS = {
     "paper_holder":  dict(build=lambda: [from_scene("PaperHolder_Fallen")], rot=(0, 0, 0)),
     "door_knob":     dict(build=lambda: [from_scene("Toilet_DoorKnob")], rot=(0, -90, 0), elev=24),
     "printout":      dict(build=printout, rot=(0, 0, -12), elev=55),
+    "lighter":       dict(build=lighter_icon, rot=(0, -18, 28), elev=18),
 }
 
 

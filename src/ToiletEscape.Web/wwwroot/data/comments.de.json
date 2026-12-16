@@ -44,7 +44,10 @@
     ],
     "sink_chunk": ["Ein Stück Waschbecken. Liegt da, als hätte es nie dazugehört."],
     "floor_cracks": ["Die Fliese ist gesprungen. Da ist der Spiegel aufgeschlagen.\nDer Hausmeister wird das bestimmt mir zuschreiben. Falls er mich bemerkt."],
-    "ceiling_lamp@damaged": ["Die Röhre brummt. Nur ein Ende leuchtet, grünlich.\nSo sieht man wenigstens nicht, wie blass ich bin."],
+    "ceiling_lamp@damaged": ["Die LED-Platte brummt. Nur eine Hälfte leuchtet, grünlich.\nSo sieht man wenigstens nicht, wie blass ich bin."],
+    "ceiling_lamp@broken": ["Aus dem Loch hängen Kabel wie Medusas Haare. Rot, Blau, Lila, Pink – wer verkabelt denn so?\nAn jedem Ende ein Lämpchen. Sie schaukeln. Ich schaue lieber nicht zu lange hin."],
+    "socket": ["Eine Steckdose. Direkt neben dem Waschbecken, auf Spritzhöhe.\nWer plant so was? Und wer hat das abgenommen?"],
+    "socket@scorched": ["Angekokelt. Riecht nach verbranntem Plastik.\nTot. Wie der ganze Strom hier drin."],
     "door_wedge": [
       "Ein Holzkeil. Von außen unter die Tür getreten.\nJemand hat sich richtig Mühe gegeben.",
       "Der Spalt ist kaum höher als ein Bleistift. Da passt nur was Dünnes durch."
@@ -128,7 +131,7 @@
       "Mit dem Fingernagel aufdrehen? Würde ich ja.\nAber die hab ich mir schon alle abgepult."
     ],
     "ceiling_lamp": [
-      "Neonlicht mit Bewegungsmelder.\nWenn ich zu lange stillhalte, geht es aus."
+      "LED-Deckenleuchte mit Bewegungsmelder.\nWenn ich zu lange stillhalte, geht sie aus."
     ],
     "coin": [
       "Fünfzig Cent. Die lag die ganze Zeit unter dem Pümpel."

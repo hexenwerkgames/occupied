@@ -4,6 +4,9 @@
 // API for the app: window.toiletLoader.scene() / room() / prep(f) / done() / fail().
 (() => {
   "use strict";
+  // a game, not a page: no browser context menu (right click / long press), no dragging images out
+  window.addEventListener("contextmenu", (e) => e.preventDefault(), { capture: true });
+  window.addEventListener("dragstart", (e) => e.preventDefault(), { capture: true });
   const BOOT_BYTES = 6.5e6;   // estimate: .NET runtime + assemblies (Blazor reports only a percentage)
   const PREP_SHARE = 0.14;    // share of the bar for parsing the room and compiling shaders
   const root = document.getElementById("loader");
@@ -15,12 +18,15 @@
   let prepCreepFrom = -1;    // time when the shader compile started (no byte count there: eased estimate)
   let shown = 0;
   let finished = false;
+  const LOCAL = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 
   function download(name, url, estimate) {
     const entry = (files[name] = { loaded: 0, total: estimate });
     const p = (async () => {
-      // no-cache = revalidate: a rebuilt bundle / new export is always picked up (replaces the debug cache bust)
-      const res = await fetch(url, { cache: "no-cache" });
+      // no-cache = revalidate: a rebuilt bundle / new export is picked up. Not enough on the local dev server:
+      // its ETags come from the build manifest made at server start, so a newer export still answers
+      // "304 not modified" and the browser keeps the old copy - locally always download afresh.
+      const res = await fetch(url, { cache: LOCAL ? "reload" : "no-cache" });
       if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
       const len = Number(res.headers.get("content-length"));
       // with content-encoding the header counts compressed bytes, the stream gives decompressed ones

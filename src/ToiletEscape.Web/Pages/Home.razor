@@ -10,6 +10,13 @@
 
 <div class="viewer">
     <canvas @ref="canvas" class="scene-canvas"></canvas>
+    @* letterbox bars while the intro cutscene runs (slide in/out) *@
+    <div class="cine-bars @(started && introRunning ? "on" : "")" aria-hidden="true"><div></div><div></div></div>
+    @if (started && introRunning && !introSkipped)
+    {
+        @* skip: text button in the bottom bar, bottom right (Esc does the same) *@
+        <button class="cine-skip" @onclick="SkipIntro">@L.T("intro.skip") <span aria-hidden="true">»</span></button>
+    }
 
     @if (error is not null)
     {
@@ -100,15 +107,15 @@
 
     @if (dialog is not null)
     {
-        <div class="hud hud-dialog" @key="dialogId" @onclick="AdvanceDialog">@dialog@if (dialogPages.Count > 0)
+        <div class="hud hud-dialog @(dialogFading ? "fading" : "")" @key="dialogId" @onclick="AdvanceDialog">@dialog@if (dialogPages.Count > 0)
             {<span class="dialog-more" aria-label="@L.T("dialog.more")"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg></span>}</div>
     }
 
-    @if (ready && menu is null)
+    @if (ready && started && !introRunning && !introOutro && menu is null)
     {
         @* Look pad: turn left/right, tilt up/down, centre = straighten view. Icons: inline SVG
            (same look on every platform, no emoji font). *@
-        <div class="hud hud-pad">
+        <div class="hud hud-pad @(padFadeIn ? "fade-in" : "")">
             <button class="pad pad-up" title="@L.T("pad.up")" @onclick="() => Look(-1)">
                 <svg viewBox="0 0 24 24"><path d="m18 15-6-6-6 6" /></svg>
             </button>
@@ -146,8 +153,8 @@
             {
                 @* items: "use with this object" - every item can be tried, nothing gives the answer away *@
                 <div class="menu-use">
-                    <span class="menu-use-label">@L.T("menu.use")</span>
-                    <div class="menu-items">
+                    @* no visible label: the row keeps its room for the items; screen readers still get it *@
+                    <div class="menu-items" role="group" aria-label="@L.T("menu.use")">
                         @for (var j = 0; j < menuItems.Count; j++)
                         {
                             var itemId = menuItems[j];
@@ -181,9 +188,13 @@
     @if (ready && !started && error is null)
     {
         @* one click before the intro: browsers play sound only after a user gesture, and the player is there *@
-        <div class="start-screen">
-            <div class="start-title">@L.T("page_title")</div>
-            <button class="start-button" @ref="startButton" @onclick="StartGame">@L.T("start")</button>
+        <div class="start-screen @(starting ? "leaving" : "")">
+            @* the sign in two parts (same composition as logo.webp): on start, "Order" falls off *@
+            <div class="start-logo" role="img" aria-label="@L.T("page_title")">
+                <img class="logo-part1" src="img/logo-part1.webp" alt="" width="640" height="640" />
+                <img class="logo-part2 @(starting ? "falling" : "")" src="img/logo-part2.webp" alt="" width="511" height="242" />
+            </div>
+            <button class="start-button" @ref="startButton" @onclick="StartGame" disabled="@starting">@L.T("start")</button>
         </div>
     }
 
@@ -295,8 +306,12 @@
             module = await ImportScene();
             viewpoints = await module.InvokeAsync<List<ViewpointInfo>>("init", canvas, selfRef, RoomUrl);
             game = new GameState(interactions.InitialState);
+            timerElapsed = new double[interactions.Timers.Length];
+            game.StatesSet += RestartTimers;
             foreach (var (id, state) in game.All) await ApplyVisual(id, state, animate: false);
             foreach (var (key, level) in interactions.AmbientStart) Ambient(key, level, 0);
+            // compile everything a later state shows or tints, while the loading screen still covers it
+            await module.InvokeVoidAsync("warmup", (object)interactions.TintTargets().ToArray());   // cast: a bare array would be spread into params
             ready = true;
             _ = WaterLoop(lifetime.Token);
             await LoaderCall("done");
@@ -331,14 +346,46 @@
 
     private bool started;
     private bool introRunning;
+    private const double IntroEndSeconds = 2.5;   // after the last intro line, the cutscene hands over
+    private const int DialogFadeMs = 450;         // last line fades out (app.css .hud-dialog.fading) ...
+    private const int BarsOutMs = 900;            // ... then the bars slide out (app.css .cine-bars) ...
+    private const int PadFadeMs = 600;            // ... then the look pad fades in (app.css .hud-pad.fade-in)
+    private bool introLastLine, introEndRequested, introOutro, dialogFading, padFadeIn, introSkipped;
+    private readonly CancellationTokenSource introSkip = new();
+    private const double SkipTurnSeconds = 0.7;   // a skipped intro still turns the camera to where it would end
+
+    private void SkipIntro()
+    {
+        if (!introRunning || introSkipped) return;
+        introSkipped = true;
+        introEndRequested = true;
+        introSkip.Cancel();
+        StateHasChanged();
+    }
     private ElementReference startButton;
 
-    private void StartGame()
+    private bool starting;
+    private const int LogoFallMs = 1300;   // "Order" slips (0.6 s) and falls (0.42 s), the screen fades (app.css)
+
+    private async Task StartGame()
     {
-        if (started) return;
-        started = true;
+        if (started || starting) return;
+        starting = true;
         Sfx("ui_click");
+        _ = PlaySfxLater("logo_drop", 1000);   // hits the floor just out of the picture
+        StateHasChanged();
+        await Task.Delay(LogoFallMs);
+        starting = false;
+        started = true;
+        if (module is not null) await module.InvokeVoidAsync("armMotionSensor");
         _ = PlayIntro();
+        StateHasChanged();
+    }
+
+    private async Task PlaySfxLater(string key, int ms)
+    {
+        await Task.Delay(ms);
+        Sfx(key);
     }
 
     /// <summary>Intro beats from interactions.de.json: the player says something and tries the door, in vain.</summary>
@@ -347,20 +394,57 @@
         introRunning = true;
         try
         {
-            foreach (var beat in interactions.Intro)
+            var beats = interactions.Intro;
+            for (var i = 0; i < beats.Length; i++)
             {
-                if (beat.Delay > 0) await Task.Delay(TimeSpan.FromSeconds(beat.Delay));
+                var beat = beats[i];
+                if (beat.Delay > 0)
+                {
+                    try { await Task.Delay(TimeSpan.FromSeconds(beat.Delay), introSkip.Token); }
+                    catch (OperationCanceledException)
+                    {
+                        // skipped: no more lines, sounds or rattling - only the camera turn of a beat not yet
+                        // played, quick, so the game starts in the same place as after the full intro
+                        var turn = beats.Skip(i).LastOrDefault(b => b.Visual?.Watch is not null && b.Visual.WatchStay == true);
+                        if (turn?.Visual is { } v && module is not null)
+                            await module.InvokeVoidAsync("applyVisual", new VisualSpec(Watch: v.Watch, WatchStay: true, WatchSeconds: SkipTurnSeconds), true);
+                        break;
+                    }
+                }
                 if (shownEnding is not null) return;
                 foreach (var key in beat.Sfx ?? []) Sfx(key);
                 if (beat.Visual is not null && module is not null) await module.InvokeVoidAsync("applyVisual", beat.Visual, true);
                 if (beat.Text is not null) ShowDialog(beat.Text);
                 await InvokeAsync(StateHasChanged);
             }
+            // the cutscene ends by itself a moment after the last line (earlier if the player clicks it):
+            // the line fades out, then the bars slide out, then the look pad fades in - one after the other
+            introLastLine = true;
+            var end = DateTime.UtcNow + TimeSpan.FromSeconds(IntroEndSeconds);
+            while (dialog is not null && !introEndRequested && shownEnding is null && DateTime.UtcNow < end)
+                await Task.Delay(100);
+            if (dialog is not null)
+            {
+                dialogFading = true;
+                await InvokeAsync(StateHasChanged);
+                await Task.Delay(DialogFadeMs);
+                CloseDialog();
+                dialogFading = false;
+            }
         }
         finally
         {
             introRunning = false;
+            introOutro = true;
+            await InvokeAsync(StateHasChanged);
         }
+        await Task.Delay(BarsOutMs);
+        introOutro = false;
+        padFadeIn = true;
+        await InvokeAsync(StateHasChanged);
+        await Task.Delay(PadFadeMs);
+        padFadeIn = false;   // later re-mounts (after a menu) appear without the fade
+        await InvokeAsync(StateHasChanged);
     }
 
     private async Task GoTo(string name)
@@ -386,6 +470,11 @@
     [JSInvokable]
     public async Task OnNavKey(string nav)
     {
+        if (nav == "pause" && introRunning && !settingsOpen)
+        {
+            SkipIntro();   // Esc during the cutscene: skip it (the settings come after)
+            return;
+        }
         if (nav == "pause")
         {
             if (settingsOpen) CloseSettings();
@@ -398,7 +487,7 @@
         if (settingsOpen) return;
         if (ready && !started)
         {
-            if (nav is "enter" or "center") StartGame();
+            if (nav is "enter" or "center") _ = StartGame();
             await InvokeAsync(StateHasChanged);
             return;
         }
@@ -546,7 +635,8 @@
         foreach (var key in action.Sfx ?? []) Sfx(key);
 
         foreach (var id in game.Apply(action)) await ApplyVisual(id, game.Get(id), animate: true);
-        if (action.Visual is not null && module is not null) await module.InvokeVoidAsync("applyVisual", action.Visual, true);
+        // a look action's visual (e.g. watch = face the object) runs after the move to the inspect view
+        if (action.Visual is not null && module is not null && action.Do != "look") await module.InvokeVoidAsync("applyVisual", action.Visual, true);
         var touched = action.Do == "look" ? null : await ApplyTouch(target.Interactable);
         if (action.Give is { Length: > 0 } given)
         {
@@ -557,6 +647,7 @@
         {
             case "look":
                 if (interactions.InspectViewFor(target.Interactable, currentViewpoint) is { } view) await GoTo(view);
+                if (action.Visual is not null && module is not null) await module.InvokeVoidAsync("applyVisual", action.Visual, true);
                 var id = interactions.Resolve(target.Interactable);
                 // an alias part (door handle) keeps its own comments, but with the state of its owner
                 var commentKey = comments.Has(target.Interactable) ? target.Interactable : id;
@@ -643,6 +734,35 @@
         }
     }
 
+    // --- timers (InteractionBook.Timers) ---------------------------------------
+
+    private double[] timerElapsed = [];
+
+    private void RestartTimers(IEnumerable<string> keys)
+    {
+        var set = keys.ToHashSet();
+        for (var i = 0; i < interactions.Timers.Length && i < timerElapsed.Length; i++)
+            if (interactions.Timers[i].If?.Keys.Any(set.Contains) == true) timerElapsed[i] = 0;
+    }
+
+    private async Task StepTimers(double dt)
+    {
+        if (shownEnding is not null || introRunning) return;
+        for (var i = 0; i < interactions.Timers.Length && i < timerElapsed.Length; i++)
+        {
+            var t = interactions.Timers[i];
+            if (!t.OfferedAt(currentViewpoint, game)) { timerElapsed[i] = 0; continue; }
+            timerElapsed[i] += dt;
+            if (timerElapsed[i] < t.After) continue;
+            timerElapsed[i] = 0;
+            foreach (var key in t.Sfx ?? []) Sfx(key);
+            foreach (var changed in game.Apply(t)) await ApplyVisual(changed, game.Get(changed), animate: true);
+            if (t.Visual is not null && module is not null) await module.InvokeVoidAsync("applyVisual", t.Visual, true);
+            if (!string.IsNullOrWhiteSpace(t.Text)) ShowDialog(t.Text);
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
     // --- water ---------------------------------------------------------------
 
     private async Task WaterLoop(CancellationToken token)
@@ -660,8 +780,9 @@
                     SinkBroken: game.Get("sink_damage") == "broken",
                     FlushJammed: game.Get("toilet_flush") == "jammed",
                     ToiletClogged: game.Get("toilet_drain") == "clogged"));
-                last = now;
                 SyncRoomWaterState();
+                await StepTimers((now - last).TotalSeconds);
+                last = now;
                 await SyncWater();
             }
         }
@@ -855,7 +976,9 @@
     private double danger;   // 0..1: water close to the eyes
     private const double StandingEye = 1.6;    // eye height standing on the floor (VP_Center)
     private const double BailMetres = 0.12;    // one "bail" action: half an hour of scooping with the mug
-    private const double DeepWater = 0.03;     // above this the floor is under water: no kneeling at the door gap
+    private const double DeepWater = 0.03;
+    private const double BinFloodMetres = 0.3;
+    private const double SocketFloodMetres = 1.06;   // lower edge of the socket above the sink (edit 067)   // the flood reaches the paper in the bin (fuel top ~0.31)     // above this the floor is under water: no kneeling at the door gap
 
     /// <summary>Mirrors the room water into the game state, so actions can depend on it.</summary>
     private void SyncRoomWaterState()
@@ -865,6 +988,9 @@
         game.Set("room_water", deep ? "deep" : "dry");
         // flush texts depend on it: "rises to the rim" only when it is not there yet
         game.Set("toilet_level", water.Toilet >= WaterSim.ToiletBrim ? "brim" : "low");
+        game.Set("toilet_submerged", water.Submerged ? "yes" : "no");
+        game.Set("bin_flooded", water.Room >= BinFloodMetres ? "yes" : "no");
+        game.Set("socket_flooded", water.Room >= SocketFloodMetres ? "yes" : "no");
     }
 
     private async Task ShowEndingLater()
@@ -906,7 +1032,8 @@
     {
         FlushPendingSteps();
         text = L.C(text);
-        if (string.IsNullOrWhiteSpace(text) || shownEnding is not null)
+        // title screen: nothing may talk in the background before Start (events still run their steps)
+        if (string.IsNullOrWhiteSpace(text) || shownEnding is not null || !started)
         {
             RunSteps(steps ?? []);
             return;
@@ -950,6 +1077,12 @@
 
     private void AdvanceDialog()
     {
+        // the intro's last line is not closed directly: the cutscene fades it out and hands over
+        if (introRunning && introLastLine && dialogPages.Count == 0)
+        {
+            introEndRequested = true;
+            return;
+        }
         Sfx(dialogPages.Count > 0 ? "ui_dialog_next" : "ui_dialog_close");
         NextDialogPage();
     }

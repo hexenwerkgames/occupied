@@ -35,6 +35,7 @@
   "menu.use": "Benutzen:",
   "help.items_key": "Gegenstand",
   "help.items": "In der Tasche antippen, dann ein Objekt: benutzen. Oder im Menü eines Objekts antippen. Nochmal antippen oder Esc: weglegen.",
+  "intro.skip": "Skip",
   "dialog.more": "Weiter",
   "page_title": "Out of Order"
 }

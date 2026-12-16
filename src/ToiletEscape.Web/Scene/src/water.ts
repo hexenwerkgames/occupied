@@ -12,6 +12,8 @@ import {
 } from "@babylonjs/core";
 
 const MAX_RIPPLES = 16;
+const MAX_JETS = 2;            // falling streams that land in one body of water (faucet + basin overflow)
+const DROP_RIPPLE_GAP = 0.12;  // s: landing drops add a ring at most this often (hundreds land per second)
 const GRAVITY = -9.81;
 const MAX_DROPS = 480;
 const MAX_SPLATS = 200;
@@ -67,9 +69,22 @@ class RippleGroup {
   vortex = new Float32Array(4);
   // ... and the sinking surface: drop (m), shrink towards the centre (1 = none), swirl phase, swirl strength
   sink = new Float32Array([0, 1, 0, 0]);
+  // where a stream lands: x, z (world), radius (m), strength (m) per jet - churning, a mound round a dip, foam
+  jets = new Float32Array(4 * MAX_JETS);
+  jetTarget = new Float32Array(MAX_JETS);   // strength the jet fades to (0 = stream gone)
+  lastDrop = -1;
   private next = 0;
 
   add(x: number, z: number, time: number, kind: RippleKind, scale = 1) {
+    if (kind === "drop") {
+      // many drops land at once round a jet: a ring for each one gives an interference pattern, not water
+      if (time - this.lastDrop < DROP_RIPPLE_GAP) return;
+      for (let j = 0; j < MAX_JETS; j++) {
+        const r = this.jets[4 * j + 2], w = this.jets[4 * j + 3];
+        if (w > 0 && Math.hypot(x - this.jets[4 * j], z - this.jets[4 * j + 1]) < r * 2.5) return;
+      }
+      this.lastDrop = time;
+    }
     const [speed, wl, decay, amp] = RIPPLES[kind];
     const i = this.next;
     this.next = (this.next + 1) % MAX_RIPPLES;
@@ -97,6 +112,59 @@ float vortexH(vec2 p) {
   float env = smoothstep(0.0, 0.015, r) * (1.0 - smoothstep(R * 0.7, R * 1.5, r));
   float spiral = rippleSink.w * 0.0035 * sin(4.0 * th + 75.0 * r - rippleSink.z) * env;
   return funnel + spiral;
+}
+
+// stream landing in the water: a dip under the jet, water piled up round it, and lumps that well up,
+// circle the jet and sink again (organic sloshing; rings or angular waves looked like a pattern)
+float jetLumps(vec2 d, float R, float t) {
+  float h = 0.0;
+  for (int k = 0; k < 6; k++) {
+    float fk = float(k);
+    float ang = fk * 1.047 + t * (0.9 + 0.23 * fk) * (mod(fk, 2.0) < 1.0 ? 1.0 : -1.0);
+    float rad = R * (0.45 + 0.3 * sin(t * (1.3 + 0.17 * fk) + fk * 2.1));
+    vec2 c = rad * vec2(cos(ang), sin(ang));
+    float w = R * (0.28 + 0.06 * sin(fk * 1.7));
+    float pulse = 0.55 + 0.45 * sin(t * (2.6 + 0.4 * fk) + fk * 1.3);
+    vec2 e = (d - c) / w;
+    h += pulse * exp(-dot(e, e));
+  }
+  return h;
+}
+
+float jetH(vec2 p, float t) {
+  float h = 0.0;
+  for (int i = 0; i < ${MAX_JETS}; i++) {
+    vec4 j = rippleJet[i];
+    if (j.w <= 0.0) continue;
+    vec2 d = p - j.xy; float R = j.z;
+    float q = length(d) / R;
+    if (q > 3.0) continue;
+    float dip = -0.8 * exp(-q * q * 9.0);
+    float mound = 0.6 * exp(-pow((q - 0.8) / 0.45, 2.0));
+    h += j.w * (dip + mound + 0.55 * jetLumps(d, R, t));
+  }
+  return h;
+}
+
+vec2 jetGrad(vec2 p, float t) {
+  const float e = 0.002;
+  return vec2(jetH(p + vec2(e, 0.0), t) - jetH(p - vec2(e, 0.0), t),
+              jetH(p + vec2(0.0, e), t) - jetH(p - vec2(0.0, e), t)) / (2.0 * e);
+}
+
+// white aerated water right round the jet: on top of the lumps, thinning out with distance
+float jetFoam(vec2 p, float t) {
+  float f = 0.0;
+  for (int i = 0; i < ${MAX_JETS}; i++) {
+    vec4 j = rippleJet[i];
+    if (j.w <= 0.0) continue;
+    vec2 d = p - j.xy; float q = length(d) / j.z;
+    float lumps = jetLumps(d, j.z, t * 1.3 + 4.0);
+    float core = (1.0 - smoothstep(0.08, 0.45, q)) * (0.55 + 0.45 * smoothstep(0.3, 0.9, lumps));
+    f = max(f, clamp(core + smoothstep(0.5, 1.1, lumps) * (1.0 - smoothstep(0.6, 1.3, q)), 0.0, 1.0)
+               * clamp(j.w / 0.003, 0.0, 1.0));
+  }
+  return f;
 }
 
 vec2 vortexGrad(vec2 p) {
@@ -141,7 +209,7 @@ class WaterRipplePlugin extends MaterialPluginBase {
   }
 
   override getUniforms() {
-    const decl = `uniform vec4 rippleA[${MAX_RIPPLES}];\nuniform vec4 rippleB[${MAX_RIPPLES}];\nuniform float rippleTime;\nuniform float rippleLift;\nuniform vec4 rippleHole;\nuniform vec4 rippleHoleY;\nuniform vec4 rippleVortex;\nuniform vec4 rippleSink;`;
+    const decl = `uniform vec4 rippleA[${MAX_RIPPLES}];\nuniform vec4 rippleB[${MAX_RIPPLES}];\nuniform float rippleTime;\nuniform float rippleLift;\nuniform vec4 rippleHole;\nuniform vec4 rippleHoleY;\nuniform vec4 rippleVortex;\nuniform vec4 rippleSink;\nuniform vec4 rippleJet[${MAX_JETS}];`;
     return {
       ubo: [
         { name: "rippleA", size: 4, type: "vec4", arraySize: MAX_RIPPLES },
@@ -152,6 +220,7 @@ class WaterRipplePlugin extends MaterialPluginBase {
         { name: "rippleHoleY", size: 4, type: "vec4" },
         { name: "rippleVortex", size: 4, type: "vec4" },
         { name: "rippleSink", size: 4, type: "vec4" },
+        { name: "rippleJet", size: 4, type: "vec4", arraySize: MAX_JETS },
       ],
       vertex: decl,
       fragment: decl,
@@ -169,6 +238,7 @@ class WaterRipplePlugin extends MaterialPluginBase {
     ubo.updateFloat4("rippleHoleY", g.holeY[0], g.holeY[1], 0, 0);
     ubo.updateFloat4("rippleVortex", g.vortex[0], g.vortex[1], g.vortex[2], g.vortex[3]);
     ubo.updateFloat4("rippleSink", g.sink[0], g.sink[1], g.sink[2], g.sink[3]);
+    ubo.updateFloatArray("rippleJet", g.jets);
   }
 
   override getCustomCode(shaderType: string): { [pointName: string]: string } | null {
@@ -178,7 +248,8 @@ class WaterRipplePlugin extends MaterialPluginBase {
         CUSTOM_VERTEX_UPDATE_POSITION: `
           { positionUpdated.xz *= rippleSink.y;            // sinking: the bowl narrows further down
             vec2 rg; vec3 wp = (world * vec4(positionUpdated, 1.0)).xyz;
-            positionUpdated.y += (waterRipple(wp.xz, rg) + rippleLift - rippleSink.x + vortexH(wp.xz))
+            positionUpdated.y += (waterRipple(wp.xz, rg) + rippleLift - rippleSink.x + vortexH(wp.xz)
+                                  + jetH(wp.xz, rippleTime))
                                  * (1.0 - rippleHoleMask(wp)); }`,
       };
     }
@@ -190,9 +261,12 @@ class WaterRipplePlugin extends MaterialPluginBase {
           // the bowl holds its own water, the flood must not show through it)
           if (rippleHoleMask(vPositionW) > 0.5) discard;
           { vec2 rg; waterRipple(vPositionW.xz, rg);
-            rg += vortexGrad(vPositionW.xz);
+            rg += vortexGrad(vPositionW.xz) + jetGrad(vPositionW.xz, rippleTime);
             float up = normalW.y >= 0.0 ? 1.0 : -1.0;
-            normalW = normalize(normalW - up * vec3(rg.x, 0.0, rg.y)); }`,
+            normalW = normalize(normalW - up * vec3(rg.x, 0.0, rg.y));
+            float foam = jetFoam(vPositionW.xz, rippleTime);
+            surfaceAlbedo = mix(surfaceAlbedo, vec3(0.84, 0.86, 0.86), foam * 0.6);
+            alpha = max(alpha, foam * 0.65); }`,
       };
     }
     return null;
@@ -338,6 +412,13 @@ export class WaterFx {
     this.group(key).add(x, z, this.time, kind, scale);
   }
 
+  /** A stream landing in this water (slot 0/1 per stream); strength 0 lets it calm down. */
+  setJet(key: "room" | "toilet" | "sink", slot: number, x: number, z: number, radius: number, strength: number) {
+    const g = this.group(key);
+    if (strength > 0) { g.jets[4 * slot] = x; g.jets[4 * slot + 1] = z; g.jets[4 * slot + 2] = radius; }
+    g.jetTarget[slot] = strength;
+  }
+
   setLift(key: "room" | "toilet" | "sink", lift: number) {
     this.group(key).lift = lift;
   }
@@ -404,6 +485,14 @@ export class WaterFx {
    */
   update(dt: number, eye: Vector3, yaw: number, toilet: ToiletInfo | null) {
     this.time += dt;
+    // jets: build up quickly when a stream starts, calm down a little slower when it stops
+    for (const g of this.groups.values()) {
+      for (let j = 0; j < MAX_JETS; j++) {
+        const cur = g.jets[4 * j + 3], tgt = g.jetTarget[j];
+        const next = cur + (tgt - cur) * Math.min(1, dt * (tgt > cur ? 6 : 2.5));
+        g.jets[4 * j + 3] = next < 1e-5 && tgt === 0 ? 0 : next;
+      }
+    }
     // plugins on the current water materials (a tint clones the material: attach again)
     for (const m of this.waterMeshes) {
       const mat = m.material;

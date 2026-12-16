@@ -7,7 +7,14 @@
     <title>Out of Order</title>
     <base href="/" />
     <link rel="preload" id="webassembly" />
-    <link rel="icon" type="image/png" href="icon-192.png" />
+    <link rel="icon" href="favicon.ico" sizes="32x32" />
+    <link rel="icon" type="image/png" href="favicon-32.png" sizes="32x32" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <meta name="theme-color" content="#0b0b0b" />
+    <link rel="preload" href="img/logo.webp" as="image" />
+    <link rel="preload" href="img/logo-part1.webp" as="image" />
+    <link rel="preload" href="img/logo-part2.webp" as="image" />
     <link rel="preload" href="fonts/rubik/rubik-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="css/app.css" />
     <!-- If you add any scoped CSS files, uncomment the following to load them
@@ -20,7 +27,7 @@
 
     <!-- loading screen: real progress of runtime, scene bundle and room (loader.js), removed when the room is ready -->
     <div id="loader" class="loader">
-        <div class="loader-title">Out of Order</div>
+        <img class="loader-title" src="img/logo.webp" alt="Out of Order" width="640" height="640" />
         <div class="loader-bar"><div class="loader-fill"></div></div>
         <div class="loader-pct">0 %</div>
     </div>

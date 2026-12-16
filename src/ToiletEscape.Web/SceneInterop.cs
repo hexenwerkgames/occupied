@@ -64,6 +64,8 @@ public static class RoomRules
         ["paper_holder_fallen"] = "Halterstück",
         ["paper_holder_rest"] = "Halterrest",
         ["wall_holes"] = "Dübellöcher",
+        ["ashtray"] = "Aschenbecher",
+        ["socket"] = "Steckdose",
     };
 
     public static string LabelForViewpoint(string name) => ViewpointLabels.GetValueOrDefault(name, name);

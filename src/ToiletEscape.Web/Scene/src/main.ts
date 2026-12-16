@@ -32,6 +32,7 @@ import {
   PointerEventTypes,
   Ray,
   PointLight,
+  ParticleSystem,
   ReflectionProbe,
   RenderTargetTexture,
   Scene,
@@ -43,6 +44,7 @@ import {
   TransformNode,
   UniversalCamera,
   Vector3,
+  VertexData,
   VertexBuffer,
 } from "@babylonjs/core";
 import "@babylonjs/loaders/glTF";
@@ -50,6 +52,7 @@ import * as audio from "./audio";
 import * as wet from "./wetHands";
 import { WaterFx, type FlushMode, type ToiletInfo } from "./water";
 import { FaucetStream } from "./stream";
+import { Fires } from "./fire";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -92,12 +95,14 @@ export interface VisualDto {
   play?: string[];   // baked glTF animations (Blender NLA track name); instant = jump to the end
   watch?: number[];  // animated only: the camera turns to this point (Blender coordinates)
   watch_stay?: boolean; // the camera stays there (no look back), e.g. the intro turning to the door
+  watch_seconds?: number; // duration of the turn (default WATCH_SECONDS, quick); slow = cutscene
   yank?: string[];   // nodes are ripped upwards, then hidden (instant: just hidden)
   tug?: string[];    // nodes jerk up a little and settle back (animated only)
   tug_scale?: number; // tug strength, 1 = default (e.g. 0.1: something stuck that barely gives)
   plunge?: string[]; // nodes are shown, pumped up and down, pulled out and hidden again (animated only)
   carry?: string[];  // nodes lifted out together with the plunge, then hidden
-  lamp?: number[];   // damaged ceiling lamp: [level 0..1, r, g, b, shift_m] - dim, tinted, light from one end
+  lamp?: number[];   // damaged ceiling lamp: [level 0..1, r, g, b, shift_m, drop_m] - dim, tinted, light from one end;
+                     // drop: the light hangs this far below the ceiling (the shattered lamp's guts)
   corridor?: number; // corridor light behind the door, 0..1 (fades; instant when not animated)
   tint?: Record<string, number[]>; // mesh name -> [r, g, b(, alpha)] base colour (fades); [] = back to the original
   stagger?: number;  // animated only: the player nearly falls over (strength, 1 = full)
@@ -123,6 +128,10 @@ export interface VisualDto {
   sfx?: string[];         // animated only: one-shot sounds (slots in wwwroot/audio/audio.json), after delay
   ambient?: Record<string, number>; // ambient loops -> level (0 = off); instant when not animated
   wet?: "clean" | "room" | "toilet"; // animated only: the hands get wet (UI touches leave drops; toilet = its tint)
+  fire?: Record<string, number[]>;
+  power?: number;    // 0 = fuse tripped: the ceiling lamp (and whatever hangs from it) stays dark, 1 = power back
+  sparks?: number[]; // animated only: one burst of sparks at [bx, by, bz, count, underwater (0/1)]
+  sway?: Record<string, number[]>; // node -> [amplitude deg, period s]: slow pendulum about its origin; [] = stop // named fire -> [bx, by, bz (flame base), level 0..1 (0 out, ~0.25 embers), size]
 }
 
 interface Motion {
@@ -174,9 +183,10 @@ const PRESS_SECONDS = 0.55;  // in, hold, out
 const FOCUS_GLOW = new Color3(0.8, 0.42, 0.08);
 const FOCUS_PULSE_SECONDS = 1.8;   // one slow breath, no flicker
 const FOCUS_PULSE_MIN = 0.55;      // glow strength at the low point (1 = full)
-// broken objects with a hole (the lid after the break): the intact original, drawn into the mask only, fills
-// the hole - otherwise the glow traces the jagged inner edge on whatever is seen through it
-const FOCUS_FILL: Record<string, string> = { "LidBreak_": "Toilet_Lid" };
+// broken objects with a hole: the intact original, drawn into the mask only, fills the hole - otherwise the
+// glow traces the jagged inner edge on whatever is seen through it. (The broken toilet lid had one, but its
+// pieces fly off and the fill then outlined a whole lid on the toilet. None at the moment.)
+const FOCUS_FILL: Record<string, string> = {};
 const LAMP_CRACK_GLOW = 0.35;    // crack brightness relative to the lamp panel
 const FOCUS_OCCLUDERS = /^(Wall_|Floor$|Ceiling)/;   // room shell: hides what lies behind it in the mask
 const FOCUS_FILL_LAYER = 0x10000000;   // outside the camera's default layer mask: never in the normal render
@@ -269,12 +279,14 @@ const TURN_PITCH_DOWN = (30 * Math.PI) / 180;
 const TURN_LEVEL_PITCH = (20 * Math.PI) / 180; // slightly down: walls and fittings, not bare paint
 const ENV_READY_TIMEOUT_MS = 30000;
 
+// Light: cool fluorescent, slightly reduced fill; the look comes from contrast + a strong soft vignette
+// (chosen from a comparison of variants: "Kontrast & Vignette")
 const CEILING_LIGHT_INTENSITY = 5.5;
 const CEILING_LIGHT_COLOR = new Color3(0.9, 0.96, 1.0);   // cool fluorescent
-const FILL_INTENSITY = 0.25;
-const ENV_INTENSITY = 0.8;
+const FILL_INTENSITY = 0.2;
+const ENV_INTENSITY = 0.75;
 const CHROME_ENV_BOOST = 2.2; // per-material multiplier on top of ENV_INTENSITY
-const CORRIDOR_LIGHT_INTENSITY = 3.0;
+const CORRIDOR_POOL_LEVEL = 0.55;   // brightness of the light fan under the door (corridor lit)
 const CORRIDOR_FLOOR_COLOR = new Color3(0.45, 0.38, 0.27);
 
 // sRGB colors for the procedural tile textures
@@ -401,6 +413,7 @@ class ToiletViewer {
   private motions: Motion[] = [];
   private handles: HandleMotion[] = [];
   private water: WaterFx | null = null;
+  private fires: Fires | null = null;
   private stream: FaucetStream | null = null;
   private overflow: FaucetStream | null = null;
   private staggerT = -1;            // < 0: no stagger running
@@ -427,17 +440,23 @@ class ToiletViewer {
   private fillLight!: HemisphericLight;
   private lampMaterial: PBRMaterial | null = null;
   // damaged lamp: steady (no flicker - user feedback), faded in once
-  private lamp = { level: 1, target: 1, color: new Color3(1, 1, 1), shift: 0 };
+  private lamp = { level: 1, target: 1, color: new Color3(1, 1, 1), shift: 0, drop: 0 };
+  private powerOn = true;
+  private medusaLeds: { mat: PBRMaterial; base: number }[] = [];
+  private sways = new Map<TransformNode, { base: Quaternion; amp: number; period: number; t: number }>();
   private ceilingBase = new Vector3();
   private lampEmissive = 1;
   private lampCrackMaterial: PBRMaterial | null = null;
   // corridor behind the door: light + glowing floor, seen through the gap; goes out when everyone has left
   private corridor = { level: 1, target: 1 };
-  private corridorLight!: PointLight;
+  private corridorPool: StandardMaterial | null = null;
+  private doorBacking: Mesh | null = null;
   private corridorFloorMat!: StandardMaterial;
   private lightOn = true;
   private offByTimer = false;
   private motionSensor = true;
+  // the sensor only counts once the player pressed Start: on the title screen the light must stay on
+  private sensorArmed = false;
   private motionTimeout = 40;
   private lastActivity = performance.now() / 1000;
 
@@ -488,6 +507,13 @@ class ToiletViewer {
     this.collectViewpoints();
     this.setupMaterials();
     this.water = new WaterFx(this.scene);
+    this.fires = new Fires(this.scene, (b) => this.blenderToWorld(b));
+    // camera-space depth of the opaque scene: the smoke column fades out softly where it meets walls/lid
+    // (transparent meshes and particles are not in it)
+    this.fires.setDepth(this.scene.enableDepthRenderer(this.camera, false, true, undefined, true).getDepthMap());
+    // smoke haze: exp2 fog switched on now with density 0 - turning it on later recompiles every material
+    this.scene.fogMode = Scene.FOGMODE_EXP2;
+    this.scene.fogDensity = 0;
     const fw = this.scene.getMeshByName("Faucet_Water");
     if (fw instanceof Mesh) {
       this.stream = new FaucetStream(this.scene, fw, this.water, (n) => this.waterColour(n));
@@ -612,18 +638,18 @@ class ToiletViewer {
   }
 
   /** Turns the head (not the position) towards a point, e.g. something that is falling down. */
-  watch(target: number[], stay = false) {
+  watch(target: number[], stay = false, seconds = WATCH_SECONDS) {
     // look back to where the player was looking before, once the event is over
     if (stay) this.watchReturn = null;
     else if (!this.watchReturn) {
       this.watchReturn = { yaw: this.tween ? this.tween.toYaw : this.yaw, pitch: this.tween ? this.tween.toPitch : this.pitch };
     }
-    this.watchReturnAt = performance.now() / 1000 + WATCH_SECONDS + WATCH_HOLD;
+    this.watchReturnAt = performance.now() / 1000 + seconds + WATCH_HOLD;
     const pos = this.tween ? this.tween.toPos : this.restPos();
     const { yaw, pitch } = yawPitchTo(pos, this.blenderToWorld(target));
     this.tween = { fromPos: this.restPos(), toPos: pos.clone(), fromYaw: this.yaw, toYaw: yaw,
                    fromPitch: this.pitch, toPitch: Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, pitch)), t: 0,
-                   seconds: WATCH_SECONDS };
+                   seconds };
   }
 
   /** Eye position without the momentary stagger offset (the camera is eyePos + offset every frame). */
@@ -702,8 +728,23 @@ class ToiletViewer {
       if (!animate) this.lamp.level = level;
       this.lamp.color = new Color3(r ?? 1, g ?? 1, b ?? 1);
       this.lamp.shift = shift ?? 0;
+      this.lamp.drop = v.lamp[5] ?? 0;
     }
-    if (animate && v.watch) this.watch(v.watch, v.watch_stay);
+    for (const [name, spec] of Object.entries(v.fire ?? {})) this.fires?.apply(name, spec, animate);
+    if (typeof v.power === "number") this.powerOn = v.power > 0;
+    if (animate && v.sparks) this.sparkBurst(v.sparks);
+    for (const [name, spec] of Object.entries(v.sway ?? {})) for (const n of byName(name)) {
+      if (!(n instanceof TransformNode)) continue;
+      const old = this.sways.get(n);
+      if (!spec.length) {
+        if (old) n.rotationQuaternion = old.base.clone();
+        this.sways.delete(n);
+        continue;
+      }
+      const base = old?.base ?? (n.rotationQuaternion ?? Quaternion.FromEulerVector(n.rotation)).clone();
+      this.sways.set(n, { base, amp: (spec[0] * Math.PI) / 180, period: spec[1] ?? 3.5, t: old?.t ?? 0 });
+    }
+    if (animate && v.watch) this.watch(v.watch, v.watch_stay, v.watch_seconds);
     if (animate && v.stagger) { this.staggerT = 0; this.staggerStrength = v.stagger; }
     for (const [names, kind] of [[v.yank, "yank"], [v.tug, "tug"], [v.plunge, "plunge"], [v.carry, "carry"]] as const) {
       for (const name of names ?? []) for (const n of byName(name)) {
@@ -806,6 +847,7 @@ class ToiletViewer {
   }
 
   private setHinge(n: Node, open: boolean, animate: boolean) {
+    if (n.name === "Door") this.doorBacking?.setEnabled(!open);
     const tn = n as AbstractMesh;
     let h = this.hinges.get(n);
     if (!h) {
@@ -1077,18 +1119,54 @@ class ToiletViewer {
   }
 
   /** Base colour of a mesh's own material copy: blends to rgb; an empty rgb restores the original. */
-  private setTint(m: AbstractMesh, rgb: number[], animate: boolean) {
-    let tint = this.tints.get(m);
-    if (!tint) {
-      if (!m.material) return;
-      m.material = m.material.clone(m.material.name + "_tint");
-      const c = this.baseColor(m);
-      if (!c) return;
-      const a = m.material!.alpha;
-      tint = { original: c.clone(), from: c.clone(), to: c.clone(), t: 1,
-               alpha0: a, alphaFrom: a, alphaTo: a };
-      this.tints.set(m, tint);
+  /**
+   * Behind the loading screen: prepares the tint materials (first tint clones a material) and renders every
+   * hidden mesh for a few frames, so all shader variants (main pass, mirror with clip plane, ...) compile now.
+   * Otherwise the first fire, soot or shard compiles mid-game: black/garbled frames for ~0.3 s.
+   */
+  async warmup(tintTargets: string[]) {
+    for (const name of tintTargets) {
+      const nodes = name.endsWith("*")
+        ? this.scene.getNodes().filter((n) => n.name.startsWith(name.slice(0, -1)))
+        : this.scene.getNodes().filter((n) => n.name === name);
+      for (const n of nodes) if (n instanceof AbstractMesh) this.prepareTint(n);
     }
+    const switched: Node[] = [];
+    for (const m of this.scene.meshes) {
+      if (m.isEnabled() || !m.material || m.getTotalVertices() === 0) continue;
+      for (let n: Node | null = m; n; n = n.parent) {
+        if (!n.isEnabled(false)) { n.setEnabled(true); switched.push(n); }
+      }
+    }
+    await this.scene.whenReadyAsync();
+    await new Promise<void>((resolve) => {
+      let frames = 0;
+      const obs = this.scene.onAfterRenderObservable.add(() => {
+        if (++frames < 4) return;
+        this.scene.onAfterRenderObservable.remove(obs);
+        resolve();
+      });
+    });
+    for (const n of switched) n.setEnabled(false);
+  }
+
+  /** Gives the mesh its own material copy to tint (once). */
+  private prepareTint(m: AbstractMesh) {
+    let tint = this.tints.get(m);
+    if (tint || !m.material) return tint;
+    m.material = m.material.clone(m.material.name + "_tint");
+    const c = this.baseColor(m);
+    if (!c) return undefined;
+    const a = m.material!.alpha;
+    tint = { original: c.clone(), from: c.clone(), to: c.clone(), t: 1,
+             alpha0: a, alphaFrom: a, alphaTo: a };
+    this.tints.set(m, tint);
+    return tint;
+  }
+
+  private setTint(m: AbstractMesh, rgb: number[], animate: boolean) {
+    const tint = this.prepareTint(m);
+    if (!tint) return;
     tint.from = this.baseColor(m)?.clone() ?? tint.original.clone();
     tint.to = rgb.length >= 3 ? new Color3(rgb[0], rgb[1], rgb[2]) : tint.original.clone();
     // optional 4th value: opacity (murky water lets less of the bowl through)
@@ -1208,6 +1286,9 @@ class ToiletViewer {
       }
       m.receiveShadows = true;
     }
+    // soot / scorch decals are drawn first among the transparent meshes: sorted by distance alone, the soot
+    // inside the bin came after the flames and laid its dark streaks over the fire
+    for (const m of s.meshes) if (/Soot|Scorch/.test(m.name)) m.alphaIndex = 0;
 
     const lamp = s.getMeshByName("Lamp_Panel");
     if (lamp?.material instanceof PBRMaterial) {
@@ -1215,6 +1296,9 @@ class ToiletViewer {
       this.lampEmissive = lamp.material.emissiveIntensity;
       const crack = s.getMaterialByName("M_LampCrack");
       if (crack instanceof PBRMaterial) this.lampCrackMaterial = crack;
+      for (const m of s.materials) {
+        if (m.name.startsWith("M_MedusaLed") && m instanceof PBRMaterial) this.medusaLeds.push({ mat: m, base: m.emissiveIntensity || 1 });
+      }
       const t = extrasOf(lamp)?.["motion_sensor_timeout"];
       if (typeof t === "number") this.motionTimeout = t;
     }
@@ -1222,10 +1306,68 @@ class ToiletViewer {
 
   // --- lights ---------------------------------------------------------------
 
+  /** A flat quad from four Blender-space corners (unpickable). */
+  private quad(name: string, corners: number[][], mat: StandardMaterial, uvs = [0, 0, 1, 0, 1, 1, 0, 1]) {
+    const m = new Mesh(name, this.scene);
+    const vd = new VertexData();
+    vd.positions = corners.flatMap((c) => { const w = this.blenderToWorld(c); return [w.x, w.y, w.z]; });
+    vd.indices = [0, 1, 2, 0, 2, 3];
+    vd.uvs = uvs;
+    const normals: number[] = [];
+    VertexData.ComputeNormals(vd.positions, vd.indices, normals);
+    vd.normals = normals;
+    vd.applyToMesh(m);
+    m.material = mat;
+    m.isPickable = false;
+    return m;
+  }
+
+  /** Warm light on the floor in front of the gap under the door: bright at the gap, fanning out and fading
+   *  into the room. Door opening y 0.33-1.07; the fan reaches 0.75 m in. */
+  private makeDoorGapLight() {
+    const s = this.scene;
+    const W = 128, H = 128, depth = 0.75, y0 = 0.0, y1 = 1.3, gapA = 0.33, gapB = 1.07;
+    const tex = new DynamicTexture("T_DoorGapLight", { width: W, height: H }, s, false);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    const img = ctx.createImageData(W, H);
+    const smooth = (e0: number, e1: number, x: number) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+    for (let j = 0; j < H; j++) {
+      const d = (j / (H - 1)) * depth;                       // distance from the door into the room
+      for (let i = 0; i < W; i++) {
+        const y = y0 + (i / (W - 1)) * (y1 - y0);
+        // the fan widens with distance; soft edges
+        const spread = 0.03 + d * 0.45;
+        const inside = Math.min(smooth(gapA - spread, gapA + 0.04, y), smooth(gapB + spread, gapB - 0.04, y));
+        const v = Math.exp(-d / 0.16) * inside * (0.35 + 0.65 * smooth(0, 0.03, d + 0.01));
+        const k = (j * W + i) * 4;
+        img.data[k] = 255 * v; img.data[k + 1] = 214 * v; img.data[k + 2] = 160 * v; img.data[k + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    tex.update();
+    tex.wrapU = tex.wrapV = Texture.CLAMP_ADDRESSMODE;
+    const m = new StandardMaterial("M_DoorGapLight", s);
+    m.disableLighting = true;
+    m.diffuseColor = Color3.Black();
+    m.specularColor = Color3.Black();
+    m.emissiveTexture = tex;
+    tex.level = CORRIDOR_POOL_LEVEL;
+    m.alpha = 0.999;                       // blended pass ...
+    m.alphaMode = Constants.ALPHA_ADD;     // ... adding light onto the floor
+    m.disableDepthWrite = true;
+    m.backFaceCulling = false;             // winding depends on the Blender->world mirror
+    m.fogEnabled = false;                  // light, not a surface: the smoke must not tint it
+    // u along y (across the door), v from the door into the room - canvas row 0 is v = 1 (invertY)
+    this.quad("DoorGap_Light", [[0.001, y0, 0.0015], [0.001, y1, 0.0015], [depth, y1, 0.0015], [depth, y0, 0.0015]], m,
+              [0, 1, 1, 1, 1, 0, 0, 0]);
+    return m;
+  }
+
   private setupLights() {
     const s = this.scene;
     // glTF lights exported from Blender are replaced by tuned Babylon lights
-    for (const l of [...s.lights]) l.dispose();
+    // (the shared fire light is ours, created in init before the load - it must survive)
+    for (const l of [...s.lights]) if (l.name !== "L_Fire") l.dispose();
 
     const isCeilingLevel = (m: AbstractMesh) =>
       m.name.startsWith("Ceiling") || m.name.startsWith("Vent") || m.name === "Lamp_Panel";
@@ -1256,22 +1398,22 @@ class ToiletViewer {
       if (isStructure(m) || /^(Door|Flush)|Water/.test(m.name) || extrasOf(m)?.["hinge_axis"]) continue;
       // bricks behind the fallen plaster sit inside the wall: as casters they striped the wall face (acne)
       if (/^PlasterFall_(Bricks|Mortar)/.test(m.name)) continue;
+      // small parts flat on the wall: the large normal bias (receiver pushed 4 cm off the wall) smears their
+      // shadow into a long dark streak below them; a real shadow that close would be a thin line anyway
+      if (/^(Socket|PaperHolder)/.test(m.name) && !/RodFloor|Fallen/.test(m.name)) continue;
       sg.addShadowCaster(m, false);
     }
 
-    // Corridor light behind the door: only leaks in through the floor gap
-    // Placed low: stands in for light bouncing off the corridor floor, so the strip reaches into the room
-    const corridor = new PointLight("L_Corridor", this.blenderToWorld([-0.6, 0.7, 0.04]), s);
-    corridor.diffuse = new Color3(1.0, 0.86, 0.65);
-    corridor.specular = new Color3(0.4, 0.35, 0.3);
-    corridor.intensity = CORRIDOR_LIGHT_INTENSITY;
-    this.corridorLight = corridor;
-    const cg = new ShadowGenerator(512, corridor);
-    cg.bias = 0.002;
-    cg.darkness = 0;
-    for (const m of s.meshes) {
-      if (m.name.startsWith("Wall_West") || m.name.startsWith("Door")) cg.addShadowCaster(m, false);
-    }
+    // Corridor light: no real light. A low point light behind the door leaked through its coarse shadow map
+    // as a long light spear along the floor and the wall. Instead: a soft warm fan of light on the floor in
+    // front of the gap under the door (additive, unlit), fading with the corridor level.
+    this.corridorPool = this.makeDoorGapLight();
+    // the corridor floor also showed through the narrow gaps beside and above the leaf: a black backing
+    // behind the frame closes them; only the gap under the door stays open (hidden when the door opens)
+    this.doorBacking = this.quad("DoorGap_Backing", [[-0.05, 0.3, 0.03], [-0.05, 1.1, 0.03], [-0.05, 1.1, 2.02], [-0.05, 0.3, 2.02]],
+                                 (() => { const m = new StandardMaterial("M_DoorGapBacking", s); m.disableLighting = true;
+                                          m.emissiveColor = Color3.Black(); m.diffuseColor = Color3.Black();
+                                          m.specularColor = Color3.Black(); m.backFaceCulling = false; return m; })());
 
     // Lit corridor floor behind the door - what you see through the gap
     const c0 = this.blenderToWorld([-2.0, -0.6, 0.001]);
@@ -1295,6 +1437,7 @@ class ToiletViewer {
     this.fillLight.intensity = FILL_INTENSITY;
   }
 
+
   setLight(on: boolean, byTimer = false) {
     if (on) this.lastActivity = performance.now() / 1000;   // otherwise the sensor switches it off again at once
     if (on === this.lightOn) return;
@@ -1308,6 +1451,12 @@ class ToiletViewer {
     this.activity();
   }
 
+  /** The game has started (Start pressed): from now on the motion sensor counts idle time. */
+  armMotionSensor() {
+    this.sensorArmed = true;
+    this.activity();
+  }
+
   private activity() {
     this.lastActivity = performance.now() / 1000;
     this.watchReturn = null;   // the player looks around on their own: no automatic look back
@@ -1316,7 +1465,7 @@ class ToiletViewer {
 
   // Steady light, no flicker (user feedback: flicker is tiring). On/off only via motion sensor or toggle.
   private lightLevel(): number {
-    return this.lightOn ? this.lamp.level : 0;
+    return this.lightOn && this.powerOn ? this.lamp.level : 0;
   }
 
   // --- mirror & reflections -------------------------------------------------
@@ -1335,8 +1484,18 @@ class ToiletViewer {
     const rt = new MirrorTexture("RT_Mirror", { ratio: 1 }, s, true);
     rt.samples = 4;
     rt.mirrorPlane = Plane.FromPositionAndNormal(p0, intoRoom.scale(-1));
-    rt.renderList = s.meshes.filter((m) => !m.name.startsWith("Mirror") && m.name !== "__root__");
+    // a predicate, not a fixed list: meshes made later (the fires) are reflected too
+    rt.renderListPredicate = (m) => !m.name.startsWith("Mirror") && m.name !== "__root__";
     rt.level = 0.92;
+    // the fire quads face the camera: for the mirror pass they turn to the reflected camera, then back
+    const plane = rt.mirrorPlane;
+    rt.onBeforeRenderObservable.add(() => {
+      const eye = this.camera.globalPosition;
+      const d = plane.signedDistanceTo(eye);
+      this.fires?.orient(eye.subtract(plane.normal.scale(2 * d)));
+      this.fires?.soft(false);   // the depth map is the main camera's: no soft smoke edge in the mirror
+    });
+    rt.onAfterRenderObservable.add(() => { this.fires?.orient(this.camera.globalPosition); this.fires?.soft(true); });
 
     const mat = new StandardMaterial("M_Mirror_RT", s);
     mat.diffuseColor = new Color3(0.02, 0.02, 0.02);
@@ -1433,10 +1592,10 @@ class ToiletViewer {
     p.imageProcessingEnabled = true;
     p.imageProcessing.toneMappingEnabled = true;
     p.imageProcessing.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
-    p.imageProcessing.exposure = 1.0;
-    p.imageProcessing.contrast = 1.15;
+    p.imageProcessing.exposure = 0.95;
+    p.imageProcessing.contrast = 1.5;
     p.imageProcessing.vignetteEnabled = true;
-    p.imageProcessing.vignetteWeight = 2.2;
+    p.imageProcessing.vignetteWeight = 5.5;   // strong, soft: dark edges, tunnel view
     p.imageProcessing.vignetteColor = new Color4(0, 0, 0, 0);
     p.bloomEnabled = true;
     p.bloomThreshold = 0.85;
@@ -1526,7 +1685,9 @@ class ToiletViewer {
     }
     // running / standing water belongs to the object but is not the object (faucet stream, sink water):
     // only tinted when the object is nothing but water (the flood)
-    const solid = this.focusMeshes.filter((m) => !/Water/.test(m.name));
+    // the same for soot / scorch decals (their quads would glow as rectangles around the object) and the door
+    // frame (part of 'door' for clicks, but the glow then ran along the wall left, right and above)
+    const solid = this.focusMeshes.filter((m) => !/Water|Soot|Scorch|^DoorFrame/.test(m.name));
     if (solid.length) this.focusMeshes = solid;
     if (!this.focusMeshes.length) return;
     const mask = this.ensureFocusPass();
@@ -1586,6 +1747,8 @@ class ToiletViewer {
       m.diffuseColor = Color3.Black();
       m.specularColor = Color3.Black();
       m.backFaceCulling = false;
+      // no fog in the mask: with smoke haze the black occluders turned fog-coloured and the whole room glowed
+      m.fogEnabled = false;
       return m;
     };
     this.focusMatOn = flat("M_FocusOn", Color3.White());
@@ -1595,6 +1758,10 @@ class ToiletViewer {
     mask.samples = 4;   // anti-aliased mask edge (WebGL2; WebGL1 falls back to 1)
     mask.activeCamera = this.camera;
     mask.clearColor = new Color4(0, 0, 0, 1);
+    // only the focused object: an RTT also draws every particle system with a point emitter (fire smoke) -
+    // the grey smoke filled the mask, the glow then added orange over the whole screen on every hover
+    mask.renderParticles = false;
+    mask.renderSprites = false;
     // the fill copies live on their own layer: visible to the mask pass only
     let layer = 0;
     mask.onBeforeRenderObservable.add(() => { layer = this.camera.layerMask; this.camera.layerMask = layer | FOCUS_FILL_LAYER; });
@@ -1777,7 +1944,84 @@ class ToiletViewer {
     return [t.to.r, t.to.g, t.to.b];
   }
 
+  get firesFx() { return this.fires; }
+
+  /** Slow pendulum (e.g. the lamp's guts hanging on their cables): two crossed swings, smooth, no jitter. */
+  private updateSways(dt: number) {
+    for (const [n, s] of this.sways) {
+      s.t += dt;
+      const w = (2 * Math.PI) / s.period;
+      const qa = Quaternion.RotationAxis(Vector3.Right(), s.amp * Math.sin(w * s.t));
+      const qb = Quaternion.RotationAxis(Vector3.Forward(), s.amp * 0.6 * Math.sin(w * 0.73 * s.t + 1.1));
+      n.rotationQuaternion = s.base.multiply(qa).multiply(qb);
+    }
+  }
+
+  /** One burst of sparks (short circuit); underwater: a few bluish flashes that do not fly. */
+  private sparkBurst(spec: number[]) {
+    const [x, y, z, count = 60, under = 0] = spec;
+    const ps = new ParticleSystem("Sparks", Math.max(10, count), this.scene);
+    ps.particleTexture = this.sparkTexture();
+    ps.emitter = this.blenderToWorld([x, y, z]);
+    ps.minEmitBox = ps.maxEmitBox = Vector3.Zero();
+    ps.createSphereEmitter(0.01, 1);
+    if (under) {
+      ps.addColorGradient(0, new Color4(0.7, 0.85, 1, 1));
+      ps.addColorGradient(1, new Color4(0.2, 0.4, 1, 0));
+      ps.minEmitPower = 0.02; ps.maxEmitPower = 0.08;
+      ps.minLifeTime = 0.08; ps.maxLifeTime = 0.25;
+      ps.minSize = 0.01; ps.maxSize = 0.03;
+      ps.gravity = Vector3.Zero();
+    } else {
+      ps.addColorGradient(0, new Color4(1, 0.95, 0.75, 1));
+      ps.addColorGradient(0.5, new Color4(1, 0.62, 0.2, 1));
+      ps.addColorGradient(1, new Color4(0.8, 0.25, 0.05, 0));
+      ps.minEmitPower = 0.6; ps.maxEmitPower = 1.8;
+      ps.minLifeTime = 0.25; ps.maxLifeTime = 0.8;
+      ps.minSize = 0.003; ps.maxSize = 0.008;
+      ps.gravity = new Vector3(0, -9.81, 0);
+    }
+    ps.blendMode = ParticleSystem.BLENDMODE_ADD;
+    ps.manualEmitCount = count;
+    ps.targetStopDuration = 1.2;
+    ps.disposeOnStop = true;
+    ps.start();
+  }
+
+  private sparkTex: DynamicTexture | null = null;
+  private sparkTexture() {
+    if (this.sparkTex) return this.sparkTex;
+    const t = new DynamicTexture("T_Spark", { width: 32, height: 32 }, this.scene, false);
+    const ctx = t.getContext();
+    const g = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
+    g.addColorStop(0, "rgba(255,255,255,1)");
+    g.addColorStop(0.35, "rgba(255,255,255,0.6)");
+    g.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 32, 32);
+    t.hasAlpha = true;
+    t.update();
+    this.sparkTex = t;
+    return t;
+  }
+
   // --- per frame ------------------------------------------------------------
+
+  /** Fires and their smoke haze: exp2 fog over the whole room, tinted by whatever light there is. */
+  private updateFires(dt: number) {
+    if (!this.fires) return;
+    const light = this.lightLevel();
+    this.fires.update(dt, light);
+    const h = this.fires.haze;
+    const s = this.scene;
+    // fog is on from the start (set in init: switching it on later recompiles every material); 0 = clear air
+    // full haze: a veil, the far wall keeps its texture (thicker fog flattens every surface into one colour)
+    s.fogDensity = 0.22 * h;
+    // smoke is dark: only faintly lit by the room light and the flames - a bright fog colour washes the room out
+    const g = this.fires.glow();
+    const base = 0.015 + 0.16 * light;
+    s.fogColor = new Color3(base + 0.06 * g, base * 0.97 + 0.03 * g, base * 0.94 + 0.01 * g);
+  }
 
   private update(dt: number) {
     const now = performance.now() / 1000;
@@ -1785,7 +2029,7 @@ class ToiletViewer {
     for (const [name, step] of [["hinges", () => this.updateHinges(dt)], ["levels", () => this.updateLevels(dt)],
                                  ["tints", () => this.updateTints(dt)], ["focus", () => this.updateFocusPulse(dt)],
                                  ["motions", () => this.updateMotions(dt)], ["presses", () => this.updatePresses(dt)],
-                                 ["handles", () => this.updateHandles(dt)],
+                                 ["handles", () => this.updateHandles(dt)], ["fires", () => this.updateFires(dt)], ["sways", () => this.updateSways(dt)],
                                  ["water", () => this.water?.update(dt, this.eyePos, this.yaw, this.toiletInfo())],
                                  ["stream", () => { this.stream?.update(dt); this.overflow?.update(dt); }]] as const) {
       try { step(); } catch (err) { this.reportOnce(name, err); }
@@ -1818,7 +2062,7 @@ class ToiletViewer {
     this.camera.position.copyFrom(this.eyePos).addInPlace(this.staggerOffset);
     this.camera.rotation.set(this.pitch + st.pitch, this.yaw, st.roll);
 
-    if (this.motionSensor && this.lightOn && now - this.lastActivity > this.motionTimeout) {
+    if (this.sensorArmed && this.motionSensor && this.lightOn && now - this.lastActivity > this.motionTimeout) {
       this.setLight(false, true);
     }
 
@@ -1826,8 +2070,7 @@ class ToiletViewer {
     this.lamp.level += (this.lamp.target - this.lamp.level) * Math.min(1, dt * 30);
     // steady fade, no flicker (user feedback)
     this.corridor.level += (this.corridor.target - this.corridor.level) * Math.min(1, dt * 2.5);
-    this.corridorLight.intensity = CORRIDOR_LIGHT_INTENSITY * this.corridor.level;
-    this.corridorLight.setEnabled(this.corridor.level > 0.002);
+    if (this.corridorPool?.emissiveTexture) this.corridorPool.emissiveTexture.level = CORRIDOR_POOL_LEVEL * this.corridor.level;
     this.corridorFloorMat.emissiveColor = CORRIDOR_FLOOR_COLOR.scale(this.corridor.level);
     const level = this.lightLevel();
     const damaged = this.lamp.target < 1;
@@ -1836,7 +2079,10 @@ class ToiletViewer {
     this.fillLight.intensity = FILL_INTENSITY * level * (damaged ? level : 1);
     this.ceilingLight.diffuse = damaged ? CEILING_LIGHT_COLOR.multiply(this.lamp.color) : CEILING_LIGHT_COLOR;
     this.ceilingLight.specular = this.ceilingLight.diffuse;   // highlights on shards/chrome in the lamp's colour
-    this.ceilingLight.position.copyFrom(this.ceilingBase).addInPlaceFromFloats(this.lamp.shift, 0, 0);
+    this.ceilingLight.position.copyFrom(this.ceilingBase).addInPlaceFromFloats(this.lamp.shift, -this.lamp.drop, 0);
+    // the guts' LED sticks: lit with the lamp, dark without power (steady, no flicker)
+    const ledOn = this.lamp.target > 0 ? Math.min(1, level / this.lamp.target) : 0;
+    for (const l of this.medusaLeds) l.mat.emissiveIntensity = l.base * ledOn;
     this.scene.environmentIntensity = ENV_INTENSITY * level + 0.005;
     if (this.lampMaterial) {
       if (damaged) {
@@ -1848,7 +2094,7 @@ class ToiletViewer {
         this.lampMaterial.albedoColor = sat;
         this.lampMaterial.emissiveIntensity = Math.min(this.lampEmissive, 0.9) * Math.max(level, 0.02) / Math.max(this.lamp.target, 0.05) * 0.6;
       } else {
-        this.lampMaterial.emissiveIntensity = this.lampEmissive * Math.max(level, 0.02);
+        this.lampMaterial.emissiveIntensity = this.lampEmissive * (this.powerOn ? Math.max(level, 0.02) : 0);
       }
       // reflections see the over-bright panel: a pale tint would still read white -> the saturated colour
       const lc = this.lamp.color;
@@ -1959,12 +2205,17 @@ export async function init(canvas: HTMLCanvasElement, dotnet: DotNetRef | null, 
     dotnet: (method: string, ...args: unknown[]) => viewer?.callDotnet(method, ...args),
     turn: (dir: number) => viewer?.turn(dir),
     water: () => viewer?.waterFx,
+    fires: () => viewer?.firesFx,
     cycle: (dir: number) => viewer?.cycleTarget(dir),
     hovered: () => viewer?.hoveredId(),
     toilet: () => viewer?.debugToilet(),
     engine: () => viewer?.babylonScene.getEngine(),
   };
   return vps;
+}
+
+export function warmup(tintTargets: string[]) {
+  return viewer?.warmup(tintTargets);
 }
 
 export function goTo(name: string) {
@@ -2029,6 +2280,10 @@ export function clearSelection() {
 
 export function setMotionSensor(enabled: boolean) {
   viewer?.setMotionSensor(enabled);
+}
+
+export function armMotionSensor() {
+  viewer?.armMotionSensor();
 }
 
 export function dispose() {

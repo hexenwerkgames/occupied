@@ -6,6 +6,7 @@
   ],
   "ambient": {
     "room_tone":       {"src": "ambient/room_tone.mp3", "volume": 0.5},
+    "fire_crackle":    {"src": "ambient/fire_crackle.mp3", "volume": 0.6},
     "corridor_office": {"src": "ambient/corridor_office.mp3", "volume": 0.6},
     "corridor_radio":  {"src": "ambient/corridor_radio.mp3", "volume": 0.4},
     "corridor_empty":  {"src": "ambient/corridor_empty.mp3", "volume": 0.35},
@@ -17,6 +18,11 @@
   },
   "sfx": {
     "step":              {"src": "sfx/step.mp3", "volume": 0.5, "vary": 0.06},
+    "lighter_click":     {"src": "sfx/lighter_click.mp3", "volume": 0.7, "vary": 0.05},
+    "fire_hiss":         {"src": "sfx/fire_hiss.mp3", "volume": 0.8, "vary": 0.05},
+    "spark_bang":        {"src": "sfx/spark_bang.mp3", "volume": 0.9, "vary": 0.05},
+    "breaker_trip":      {"src": "sfx/breaker_trip.mp3", "volume": 0.7, "vary": 0.05},
+    "spark_hiss":        {"src": "sfx/spark_hiss.mp3", "volume": 0.8, "vary": 0.05},
     "step_wade":         {"src": "sfx/step_wade.mp3", "volume": 0.6, "vary": 0.06},
     "lie_down":          {"src": "sfx/lie_down.mp3", "volume": 0.6},
     "climb_up":          {"src": "sfx/climb_up.mp3", "volume": 0.6},
@@ -90,6 +96,8 @@
     "light_off":         {"src": "sfx/light_off.mp3", "volume": 0.6},
     "light_on":          {"src": "sfx/light_on.mp3", "volume": 0.6},
     "ui_click":          {"src": "sfx/ui_click.mp3", "volume": 0.25},
+    "cup_fill":          {"src": "sfx/cup_fill.mp3", "volume": 0.6},
+    "logo_drop":         {"src": "sfx/logo_drop.mp3", "volume": 0.5},
     "ui_menu_open":      {"src": "sfx/ui_menu_open.mp3", "volume": 0.25},
     "ui_menu_close":     {"src": "sfx/ui_menu_close.mp3", "volume": 0.2},
     "ui_item_select":    {"src": "sfx/ui_item_select.mp3", "volume": 0.25},

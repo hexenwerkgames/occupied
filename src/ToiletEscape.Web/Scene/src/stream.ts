@@ -7,8 +7,8 @@ import type { WaterFx } from "./water";
 const RINGS = 48;
 const SIDES = 10;
 const SPLASH_EVERY = 0.03;     // s between droplet bursts
-const RIPPLE_EVERY = 0.07;     // s between rings on a water surface (a steady train of concentric rings)
-const PLOP_EVERY = 0.45;       // s between bigger rings
+const RIPPLE_EVERY = 0.3;      // s between soft waves running out from where the stream lands
+const JET_STRENGTH = 0.0025;   // m: height of the churned-up water round the jet, per unit of impact speed
 const CLEAR = new Color3(0.75, 0.8, 0.85);
 
 /** A stream that is not a mesh from Blender: where it starts, how thick, when it runs. */
@@ -27,7 +27,7 @@ export class FaucetStream {
   private t = 0;
   private splashT = 0;
   private rippleT = 0;
-  private plopT = 0;
+  private jetKey: "room" | "toilet" | "sink" | null = null;   // water this stream is churning up
   private pos = new Float32Array(RINGS * SIDES * 3);
   private nrm = new Float32Array(RINGS * SIDES * 3);
   private spread: [number, number] = [1, 1];
@@ -74,12 +74,21 @@ export class FaucetStream {
     return { y, mesh };
   }
 
+  /** Slot in the water's jet list: the faucet's own stream 0, the overflow over the basin edge 1. */
+  private get jetSlot() { return this.source ? 1 : 0; }
+
+  private setJet(key: "room" | "toilet" | "sink" | null, x = 0, z = 0, radius = 0, strength = 0) {
+    if (this.jetKey && this.jetKey !== key) this.water.setJet(this.jetKey, this.jetSlot, 0, 0, 0, 0);
+    if (key) this.water.setJet(key, this.jetSlot, x, z, radius, strength);
+    this.jetKey = key;
+  }
+
   update(dt: number) {
     if (this.source) {
       const on = this.source.active();
       if (on !== this.mesh.isEnabled()) { this.mesh.setEnabled(on); this.bottomY = this.top.y; }
     }
-    if (!this.mesh.isEnabled()) return;
+    if (!this.mesh.isEnabled()) { if (this.jetKey) this.setJet(null); return; }
     this.t += dt;
     const { y, mesh } = this.probe();
     // a new obstacle cuts the stream at once; when one goes away the water needs a moment to fall further
@@ -118,6 +127,9 @@ export class FaucetStream {
   private splash(len: number, mesh: AbstractMesh | null, dt: number) {
     const name = mesh?.name ?? "";
     const isWater = /Water/.test(name);
+    const key = name.startsWith("Floor_Water") ? "room" : name === "Toilet_Water" ? "toilet" : "sink";
+    // impact zone a few stream widths wide (a sheet over the basin edge is wider than the faucet's jet)
+    const jetR = Math.min(0.1, Math.max(0.035, this.r0 * Math.max(this.spread[0], this.spread[1]) * 5));
     const f = Math.min(2, Math.max(0.6, Math.sqrt(2 * 9.81 * len) / 2));   // impact speed / 2 m/s
     const at = new Vector3(this.top.x, this.bottomY + 0.002, this.top.z);
     // drops that land back in a basin end there instead of falling through the porcelain
@@ -126,10 +138,10 @@ export class FaucetStream {
     while (this.splashT >= SPLASH_EVERY) {
       this.splashT -= SPLASH_EVERY;
       if (isWater) {
-        // into water: a crown round the jet, a few drops thrown further
+        // into water: water sloshing up all round the jet (fat drops, low), fine spray thrown higher and further
         const col = this.colourOf(name) ?? CLEAR;
-        this.water.splash(at, 7, this.r0 * 1.6, [0.3 * f, 0.9 * f], [0.1, 0.4 * f], col, [0.0009, 0.0022], floor, false);
-        this.water.splash(at, 2, this.r0 * 2, [0.6 * f, 1.2 * f], [0.4 * f, 0.8 * f], col, [0.0008, 0.0016], floor, false);
+        this.water.splash(at, 6, jetR * 0.6, [0.25 * f, 0.55 * f], [0.15 * f, 0.45 * f], col, [0.0018, 0.0038], floor, true);
+        this.water.splash(at, 4, this.r0 * 1.6, [0.4 * f, 1.0 * f], [0.2 * f, 0.6 * f], col, [0.0009, 0.0022], floor, false);
       } else {
         // onto something hard (basin, shard, pipe, floor): spray bouncing outwards, low and wide
         this.water.splash(at, 8, this.r0 * 1.8, [0.25 * f, 0.8 * f], [0.35 * f, 0.9 * f], CLEAR,
@@ -139,18 +151,13 @@ export class FaucetStream {
       }
     }
     if (isWater) {
+      this.setJet(key, at.x, at.z, jetR, JET_STRENGTH * f);
+      // now and then a soft, long wave running outwards (a dense train of short rings looked like a fingerprint)
       this.rippleT += dt;
       if (this.rippleT >= RIPPLE_EVERY) {
         this.rippleT = 0;
-        const key = name.startsWith("Floor_Water") ? "room" : name === "Toilet_Water" ? "toilet" : "sink";
-        this.water.ripple(key, at.x, at.z, "drop", 1.2 + 0.5 * f);
+        this.water.ripple(key, at.x, at.z, "wade", 0.35 + 0.15 * f);
       }
-      this.plopT += dt;
-      if (this.plopT >= PLOP_EVERY) {
-        this.plopT = 0;
-        const key = name.startsWith("Floor_Water") ? "room" : name === "Toilet_Water" ? "toilet" : "sink";
-        this.water.ripple(key, at.x, at.z, "plop", 0.5 + 0.3 * f);
-      }
-    }
+    } else if (this.jetKey) this.setJet(null);
   }
 }

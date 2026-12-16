@@ -25,6 +25,7 @@ public sealed record VisualSpec(
     [property: JsonPropertyName("play")] string[]? Play = null,
     [property: JsonPropertyName("watch")] double[]? Watch = null,
     [property: JsonPropertyName("watch_stay")] bool? WatchStay = null,
+    [property: JsonPropertyName("watch_seconds")] double? WatchSeconds = null,
     [property: JsonPropertyName("yank")] string[]? Yank = null,
     [property: JsonPropertyName("tug")] string[]? Tug = null,
     [property: JsonPropertyName("tug_scale")] double? TugScale = null,
@@ -55,7 +56,11 @@ public sealed record VisualSpec(
     [property: JsonPropertyName("handle_tries")] int? HandleTries = null,
     [property: JsonPropertyName("sfx")] string[]? Sfx = null,
     [property: JsonPropertyName("ambient")] Dictionary<string, double>? Ambient = null,
-    [property: JsonPropertyName("wet")] string? Wet = null);
+    [property: JsonPropertyName("wet")] string? Wet = null,
+    [property: JsonPropertyName("fire")] Dictionary<string, double[]>? Fire = null,
+    [property: JsonPropertyName("power")] double? Power = null,
+    [property: JsonPropertyName("sparks")] double[]? Sparks = null,
+    [property: JsonPropertyName("sway")] Dictionary<string, double[]>? Sway = null);
 
 /// <summary>One beat of the game intro (after the start click): wait, then sounds, visual and a line.</summary>
 public sealed record IntroBeat(
@@ -106,7 +111,9 @@ public sealed record ObjectAction(
     // later effects, tied to a line of the text: run when the dialog page with that line comes up
     // (the player clicks on), so the story happens in the order it is told. A page starts at each such line.
     [property: JsonPropertyName("steps")] ObjectAction[]? Steps = null,
-    [property: JsonPropertyName("at_line")] int AtLine = 0)
+    [property: JsonPropertyName("at_line")] int AtLine = 0,
+    // timers only: seconds the 'if' conditions must hold before the entry fires
+    [property: JsonPropertyName("after")] double After = 0)
 {
     public bool OfferedAt(string viewpoint, GameState state) =>
         (OnlyAt is null || OnlyAt.Contains(viewpoint)) &&
@@ -142,9 +149,13 @@ public sealed class GameState(IReadOnlyDictionary<string, string> initial)
         condition.StartsWith('!') ? !condition[1..].Split('|').Contains(Get(id))
                                   : condition.Split('|').Contains(Get(id));
 
+    /// <summary>Every state an action sets, changed or not (e.g. timers restart when fed again).</summary>
+    public event Action<IEnumerable<string>>? StatesSet;
+
     /// <summary>Applies the action's effects; returns the objects whose state changed.</summary>
     public List<string> Apply(ObjectAction action)
     {
+        if (action.Set is { Count: > 0 }) StatesSet?.Invoke(action.Set.Keys);
         var changed = new List<string>();
         foreach (var (id, value) in action.Set ?? [])
         {
@@ -186,6 +197,9 @@ public sealed class InteractionBook
     /// 'when' states has just changed to the given value and its 'if' conditions hold (e.g. the soap
     /// falls with the sink if it was still lying on it).</summary>
     [JsonPropertyName("reactions")] public ObjectAction[] Reactions { get; init; } = [];
+    /// <summary>Things that happen by themselves: an entry fires once its 'if' conditions have held for
+    /// 'after' seconds (set, sfx, visual, text). Setting any of its 'if' states again restarts the count.</summary>
+    [JsonPropertyName("timers")] public ObjectAction[] Timers { get; init; } = [];
 
     public static InteractionBook Empty { get; } = new();
 
@@ -214,4 +228,17 @@ public sealed class InteractionBook
         state is not null && Visuals.TryGetValue(id, out var byState) ? byState.GetValueOrDefault(state) : null;
 
     public ItemInfo ItemFor(string id) => Items.GetValueOrDefault(id) ?? new ItemInfo(id);
+
+    /// <summary>Every node name some visual tints: the viewer prepares their materials at load, because the
+    /// first tint clones a material and would compile it mid-game (a visible hitch).</summary>
+    public IEnumerable<string> TintTargets()
+    {
+        IEnumerable<ObjectAction> All(IEnumerable<ObjectAction> actions) =>
+            actions.SelectMany(a => All(a.Steps ?? []).Prepend(a));
+        var specs = Visuals.Values.SelectMany(v => v.Values)
+            .Concat(All(Actions.Values.SelectMany(a => a)).Concat(All(Touch.Values.SelectMany(a => a)))
+                    .Concat(All(Timers)).Concat(All(Reactions)).Select(a => a.Visual))
+            .Concat(Intro.Select(b => b.Visual));
+        return specs.SelectMany(v => v?.Tint?.Keys ?? Enumerable.Empty<string>()).Distinct();
+    }
 }
