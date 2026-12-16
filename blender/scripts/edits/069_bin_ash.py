@@ -3,7 +3,8 @@ Edit 069: what is left in the bin after the fire.
 - TrashFire_Char (replaces the squashed black paper heap of edit 066, which still read as paper balls):
   a low bed of black char on the bin floor with curled, black, charred paper flakes on top.
 - TrashFire_Soot_Inside: soot on the inner wall of the bin, black at the bottom, thinning out towards the
-  rim (alpha gradient). Shown with the other 'TrashFire_Soot_*' while the fire burns, stays afterwards.
+  rim (alpha gradient), down to the inner floor (4 cm), plus an opaque black soot disc on the floor: from
+  standing height the bare steel floor and lower wall showed as a pale dome between the burning paper. Shown with the other 'TrashFire_Soot_*' while the fire burns, stays afterwards.
 Both interactable 'trash_bin', initially hidden. Idempotent: removes and rebuilds its own objects.
 
 Run once (after 066):
@@ -151,6 +152,9 @@ def soot_liner_image():
     return img
 
 
+INNER_FLOOR = 0.04   # inner bin floor (Blender z, picked in the game)
+
+
 def soot_liner(r, z0, rim):
     img = soot_liner_image()
     m = bpy.data.materials.get("M_BinSoot") or bpy.data.materials.new("M_BinSoot")
@@ -173,7 +177,7 @@ def soot_liner(r, z0, rim):
     bm = bmesh.new()
     uv = bm.loops.layers.uv.verify()
     rr = r - 0.0008          # just inside the wall
-    zb, zt = z0 - 0.01, rim - 0.003
+    zb, zt = INNER_FLOOR + 0.002, rim - 0.003
     lo = [bm.verts.new((BIN_C.x + math.cos(2 * math.pi * k / segs) * rr,
                         BIN_C.y + math.sin(2 * math.pi * k / segs) * rr, zb)) for k in range(segs)]
     hi = [bm.verts.new((v.co.x, v.co.y, zt)) for v in lo]
@@ -189,7 +193,17 @@ def soot_liner(r, z0, rim):
             if loop.vert in (lo[k2], hi[k2]) and k2 == 0:
                 u = 1.0
             loop[uv].uv = (u * 4, (loop.vert.co.z - zb) / (zt - zb))
-    link("TrashFire_Soot_Inside", bm, [m])
+    # floor disc (opaque, own material): normal up
+    fl = [bm.verts.new((BIN_C.x + math.cos(2 * math.pi * k / segs) * rr,
+                        BIN_C.y + math.sin(2 * math.pi * k / segs) * rr, INNER_FLOOR + 0.002)) for k in range(segs)]
+    f = bm.faces.new(fl)
+    if f.normal.z < 0:
+        f.normal_flip()
+    f.material_index = 1
+    for loop in f.loops:
+        loop[uv].uv = (0.5, 0.0)
+    floor = material("M_BinSootFloor", (0.018, 0.016, 0.014), 1.0)
+    link("TrashFire_Soot_Inside", bm, [m, floor])
 
 
 def main():

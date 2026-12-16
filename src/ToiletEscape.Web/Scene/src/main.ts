@@ -17,6 +17,7 @@ import {
   DefaultRenderingPipeline,
   Effect,
   PostProcess,
+  DepthRenderer,
   DynamicTexture,
   Engine,
   HemisphericLight,
@@ -277,6 +278,7 @@ const NAV_KEYS: Record<string, string> = {
 const TURN_PITCH_UP = (10 * Math.PI) / 180;
 const TURN_PITCH_DOWN = (30 * Math.PI) / 180;
 const TURN_LEVEL_PITCH = (20 * Math.PI) / 180; // slightly down: walls and fittings, not bare paint
+const MAX_FPS = 60;   // frame cap (capFrameRate)
 const ENV_READY_TIMEOUT_MS = 30000;
 
 // Light: cool fluorescent, slightly reduced fill; the look comes from contrast + a strong soft vignette
@@ -414,6 +416,7 @@ class ToiletViewer {
   private handles: HandleMotion[] = [];
   private water: WaterFx | null = null;
   private fires: Fires | null = null;
+  private depthRenderer: DepthRenderer | null = null;
   private stream: FaucetStream | null = null;
   private overflow: FaucetStream | null = null;
   private staggerT = -1;            // < 0: no stagger running
@@ -437,6 +440,7 @@ class ToiletViewer {
   private presses = new Map<TransformNode, { base: Vector3; held: boolean; t: number }>();
 
   private ceilingLight!: SpotLight;
+  private burntMeshes: AbstractMesh[] = [];   // bin fuel, char, ember lumps, soot liner + floor (see init)
   private fillLight!: HemisphericLight;
   private lampMaterial: PBRMaterial | null = null;
   // damaged lamp: steady (no flicker - user feedback), faded in once
@@ -510,7 +514,32 @@ class ToiletViewer {
     this.fires = new Fires(this.scene, (b) => this.blenderToWorld(b));
     // camera-space depth of the opaque scene: the smoke column fades out softly where it meets walls/lid
     // (transparent meshes and particles are not in it)
-    this.fires.setDepth(this.scene.enableDepthRenderer(this.camera, false, true, undefined, true).getDepthMap());
+    // The open bin lid is left out: the flames and the pale smoke test against this map themselves and so
+    // always stay in front of the lid (they rise right in front of it; cut by it they showed hard edges).
+    // Costs a second pass over the whole scene: rendered only while fire/smoke is there (updateFires), at
+    // half resolution (soft edges and the occlusion test sample it by screen UV - any size works)
+    const depthRenderer = this.depthRenderer = this.scene.enableDepthRenderer(this.camera, false, true, undefined, true);
+    const depthMap = depthRenderer.getDepthMap();
+    const halfSize = () => depthMap.resize({ width: Math.max(1, this.engine.getRenderWidth() >> 1),
+                                             height: Math.max(1, this.engine.getRenderHeight() >> 1) });
+    halfSize();
+    this.engine.onResizeObservable.add(halfSize);
+    depthRenderer.enabled = false;
+    const lid = this.scene.getNodeByName("TrashBin_Lid");
+    if (lid) depthMap.renderListPredicate = (m) => m !== lid && !m.isDescendantOf(lid);
+    this.fires.setDepth(depthMap);
+    const burnt = this.burntMeshes = this.scene.meshes.filter((m) => /^TrashFire_(Fuel|Char|Embers|Soot_Inside)/.test(m.name));
+    this.fires.exclude(burnt);
+    // burnt paper and char: matte black, no sheen. Room light and env reflection (F0 0.04, grazing Fresnel)
+    // still turned the dark paper balls a pale grey from standing height. Fuel gets its own material
+    // now (tint clone) so the paper in the full bin keeps its look.
+    for (const m of burnt) {
+      if (/^TrashFire_Fuel/.test(m.name)) this.prepareTint(m);
+      if (!(m.material instanceof PBRMaterial)) continue;
+      m.material.metallicF0Factor = 0;
+      m.material.environmentIntensity = 0.15;
+      m.material.roughness = 1;
+    }
     // smoke haze: exp2 fog switched on now with density 0 - turning it on later recompiles every material
     this.scene.fogMode = Scene.FOGMODE_EXP2;
     this.scene.fogDensity = 0;
@@ -532,6 +561,8 @@ class ToiletViewer {
     this.goTo(start, true);
 
     this.scene.onBeforeRenderObservable.add(() => this.update(this.engine.getDeltaTime() / 1000));
+    if (new URLSearchParams(location.search).has("fps")) this.fpsOverlay();
+    this.capFrameRate(MAX_FPS);
     this.engine.runRenderLoop(() => this.scene.render());
     loader?.prep(0.5, true);
 
@@ -1381,6 +1412,10 @@ class ToiletViewer {
     this.ceilingLight.diffuse = CEILING_LIGHT_COLOR;
     this.ceilingLight.specular = CEILING_LIGHT_COLOR;
     this.ceilingLight.intensity = CEILING_LIGHT_INTENSITY;
+    // the burnt bin contents sit deep in the bin, facing the lamp: lit by it, black paper/char read
+    // mid-grey from standing height next to the sooty inner wall (lit at a grazing angle). The bin
+    // shades its floor anyway - only the fill light and a little env reach them.
+    this.ceilingLight.excludedMeshes.push(...this.burntMeshes);
     this.ceilingLight.radius = 0.25;
     this.ceilingBase.copyFrom(this.ceilingLight.position);
     this.ceilingLight.shadowMinZ = 0.05;
@@ -1594,6 +1629,10 @@ class ToiletViewer {
     p.imageProcessing.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
     p.imageProcessing.exposure = 0.95;
     p.imageProcessing.contrast = 1.5;
+    // static (screen-space, not animated) +-1/255 noise: the dark smooth gradients (fog, smoke, firelight on
+    // the tiles) otherwise show 8-bit steps - with contrast 1.5 as visible bands creeping up the wall
+    p.imageProcessing.ditheringEnabled = true;
+    p.imageProcessing.ditheringIntensity = 1.5 / 255;
     p.imageProcessing.vignetteEnabled = true;
     p.imageProcessing.vignetteWeight = 5.5;   // strong, soft: dark edges, tunnel view
     p.imageProcessing.vignetteColor = new Color4(0, 0, 0, 0);
@@ -2005,6 +2044,47 @@ class ToiletViewer {
     return t;
   }
 
+  /** Frame cap: on 90/120/144 Hz displays requestAnimationFrame fires that often - twice the GPU work,
+   *  heat and battery for no visible gain here. Whole engine frames are skipped (Babylon's frame requester
+   *  hook), so delta time, particles and animations stay correct. A frame may come up to 3 ms early: on
+   *  144 Hz (6.9 ms ticks) a strict 16.7 ms gap would only hit every third tick (48 fps). */
+  private capFrameRate(fps: number) {
+    const frame = 1000 / fps;
+    let target = 0, handle = 0;
+    this.engine.customAnimationFrameRequester = {
+      requestAnimationFrame: (cb: FrameRequestCallback) => {
+        const tick = (now: number) => {
+          if (now + 3 < target) { handle = requestAnimationFrame(tick); return; }
+          target = Math.max(target + frame, now - frame);   // fell far behind: do not race to catch up
+          cb(now);
+        };
+        handle = requestAnimationFrame(tick);
+        return handle;
+      },
+      cancelAnimationFrame: () => cancelAnimationFrame(handle),
+    };
+  }
+
+  /** Debug (?fps in the URL): frame rate, frame time, render size, depth pass on/off - for checks on phones. */
+  private fpsOverlay() {
+    const el = document.createElement("div");
+    el.style.cssText = "position:fixed;left:6px;top:6px;z-index:99999;padding:3px 6px;font:12px/1.3 monospace;"
+      + "color:#fff;background:rgba(0,0,0,.6);border-radius:4px;pointer-events:none;white-space:pre";
+    document.body.appendChild(el);
+    let frames = 0, sum = 0, worst = 0, t0 = performance.now();
+    this.scene.onAfterRenderObservable.add(() => {
+      const dt = this.engine.getDeltaTime();
+      frames++; sum += dt; worst = Math.max(worst, dt);
+      const now = performance.now();
+      if (now - t0 < 500) return;
+      const e = this.engine;
+      el.textContent = `${(frames * 1000 / (now - t0)).toFixed(0)} fps  ${(sum / frames).toFixed(1)} ms (max ${worst.toFixed(0)})\n`
+        + `${e.getRenderWidth()}x${e.getRenderHeight()} @${(1 / e.getHardwareScalingLevel()).toFixed(2)}  `
+        + `depth ${this.depthRenderer?.enabled ? "on" : "off"}`;
+      frames = 0; sum = 0; worst = 0; t0 = now;
+    });
+  }
+
   // --- per frame ------------------------------------------------------------
 
   /** Fires and their smoke haze: exp2 fog over the whole room, tinted by whatever light there is. */
@@ -2012,6 +2092,7 @@ class ToiletViewer {
     if (!this.fires) return;
     const light = this.lightLevel();
     this.fires.update(dt, light);
+    if (this.depthRenderer) this.depthRenderer.enabled = this.fires.active;
     const h = this.fires.haze;
     const s = this.scene;
     // fog is on from the start (set in init: switching it on later recompiles every material); 0 = clear air
