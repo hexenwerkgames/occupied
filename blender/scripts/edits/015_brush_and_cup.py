@@ -3,7 +3,7 @@ Edit 015: readable toilet brush and coffee cup.
 - BrushHolder: open tube (wall, floor, rolled rim) instead of a solid cylinder, a bit lower (0.25 m)
   so the brush head shows at the opening.
 - Brush_Head (new): brown bristle tufts around a core at the lower end of the handle; hidden together
-  with the handle when the brush is taken (interactions.de.json).
+  with the handle when the brush is taken (interactions.json).
 - Brush_Handle: reaches down into the head.
 - TrashBin_Contents: the faceted brown cylinder ("coffee cup") becomes a smooth, tapered paper cup
   (white, brown sleeve, open top, rolled rim).

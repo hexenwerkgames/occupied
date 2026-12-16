@@ -7,7 +7,7 @@ Edit 019: damage where the falling mirror hits (from the baked fall of edit 013)
 - Sink_Chunk: a jagged piece of the rim at the sink contact, cut out of the Sink (Sink keeps the hole,
   the chunk fills it while intact). Sink_ChunkFloor (initially_hidden): the same piece lying on the floor.
 - Lamp_Panel: hinge extras so the runtime can let it hang a few degrees askew when it is damaged.
-Prints the contact frames: the runtime delays (interactions.de.json) are taken from them.
+Prints the contact frames: the runtime delays (interactions.json) are taken from them.
 Idempotent: Sink is restored from Sink_pre019 before cutting; crack objects are rebuilt.
 
 Run once (after 013):

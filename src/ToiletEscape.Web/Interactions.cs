@@ -171,7 +171,7 @@ public sealed class GameState(IReadOnlyDictionary<string, string> initial)
     public IEnumerable<KeyValuePair<string, string>> All => states;
 }
 
-/// <summary>Navigation, actions, items and state visuals, loaded from wwwroot/data/interactions.de.json.</summary>
+/// <summary>Navigation, actions, items and state visuals, loaded from wwwroot/data/interactions.json.</summary>
 public sealed class InteractionBook
 {
     [JsonPropertyName("views")] public Dictionary<string, ViewRule> Views { get; init; } = [];

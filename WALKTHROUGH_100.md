@@ -1,6 +1,6 @@
 # Walkthrough: 100 % Zerstörung
 
-Ziel: „Betriebsfrieden des stillen Örtchens: zu 100 % zerstört.“ Gezählt wird der Zustand am Ende (Tür auf oder abgesoffen), 17 Schäden, alle gleich viel wert (Liste: `damage` in `wwwroot/data/interactions.de.json`).
+Ziel: „Betriebsfrieden des stillen Örtchens: zu 100 % zerstört.“ Gezählt wird der Zustand am Ende (Tür auf oder abgesoffen), 17 Schäden, alle gleich viel wert (Liste: `damage` in `wwwroot/data/interactions.json`).
 
 Abgeleitet aus den Spieldaten, noch nicht am Stück durchgespielt.
 

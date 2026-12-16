@@ -1,0 +1,170 @@
+{
+  "_doc": "Player comments. Keys = 'interactable' custom property from Blender. click: shown on click, variants cycle on repeated clicks. first_click: shown once on the first click, before the click variants. event: shown once when the event happens. \\n = line break.",
+
+  "first_click": {
+    "mirror": ["comment.mirror.first.1\ncomment.mirror.first.2"]
+  },
+
+  "event": {
+    "wet_ui": ["event.wet_ui.1\nevent.wet_ui.2"],
+    "light_off_timer": ["event.light_off_timer.1\nevent.light_off_timer.2"],
+    "sink_almost_full": ["event.sink_almost_full.1\nevent.sink_almost_full.2"],
+    "flood_ankles": ["event.flood_ankles.1\nevent.flood_ankles.2"],
+    "flood_knees": ["event.flood_knees.1\nevent.flood_knees.2"],
+    "flood_waist": ["event.flood_waist.1\nevent.flood_waist.2"],
+    "flood_chin": ["event.flood_chin.1\nevent.flood_chin.2"],
+    "sink_overflow": ["event.sink_overflow.1\nevent.sink_overflow.2"],
+    "sink_spill": ["event.sink_spill.1\nevent.sink_spill.2"],
+    "toilet_almost_full": ["event.toilet_almost_full.1\nevent.toilet_almost_full.2"],
+    "toilet_overflow": ["event.toilet_overflow.1\nevent.toilet_overflow.2"],
+    "floor_spreading": ["event.floor_spreading.1\nevent.floor_spreading.2"]
+  },
+
+  "click": {
+    "door": [
+      "comment.door.v1",
+      "comment.door.v2.1\ncomment.door.v2.2",
+      "comment.door.v3"
+    ],
+    "door_handle": [
+      "comment.door_handle.v1",
+      "comment.door_handle.v2"
+    ],
+    "door_handle@unlocked": [
+      "comment.door_handle@unlocked.v1",
+      "comment.door_handle@unlocked.v2"
+    ],
+    "square_spindle@wrapped": [
+      "comment.square_spindle@wrapped.v1",
+      "comment.square_spindle@wrapped.v2"
+    ],
+    "square_spindle@knob_on": [
+      "comment.square_spindle@knob_on.v1",
+      "comment.square_spindle@knob_on.v2"
+    ],
+    "sink_chunk": ["comment.sink_chunk"],
+    "floor_cracks": ["comment.floor_cracks.1\ncomment.floor_cracks.2"],
+    "ceiling_lamp@damaged": ["comment.ceiling_lamp@damaged.1\ncomment.ceiling_lamp@damaged.2"],
+    "ceiling_lamp@broken": ["comment.ceiling_lamp@broken.1\ncomment.ceiling_lamp@broken.2"],
+    "socket": ["comment.socket.1\ncomment.socket.2"],
+    "socket@scorched": ["comment.socket@scorched.1\ncomment.socket@scorched.2"],
+    "door_wedge": [
+      "comment.door_wedge.v1.1\ncomment.door_wedge.v1.2",
+      "comment.door_wedge.v2"
+    ],
+    "door_wedge@away": [
+      "comment.door_wedge@away"
+    ],
+    "square_spindle": [
+      "comment.square_spindle.v1",
+      "comment.square_spindle.v2.1\ncomment.square_spindle.v2.2"
+    ],
+    "toilet": [
+      "comment.toilet.v1",
+      "comment.toilet.v2.1\ncomment.toilet.v2.2"
+    ],
+    "toilet_seat": [
+      "comment.toilet_seat"
+    ],
+    "toilet_lid": [
+      "comment.toilet_lid"
+    ],
+    "flush_plate": [
+      "comment.flush_plate.v1",
+      "comment.flush_plate.v2"
+    ],
+    "sink": [
+      "comment.sink"
+    ],
+    "faucet": [
+      "comment.faucet.v1",
+      "comment.faucet.v2"
+    ],
+    "siphon": [
+      "comment.siphon"
+    ],
+    "angle_valve": [
+      "comment.angle_valve.1\ncomment.angle_valve.2"
+    ],
+    "soap": [
+      "comment.soap.v1",
+      "comment.soap.v2"
+    ],
+    "mirror": [
+      "comment.mirror.v1",
+      "comment.mirror.v2"
+    ],
+    "paper_holder": [
+      "comment.paper_holder"
+    ],
+    "paper_holder_rod": [
+      "comment.paper_holder_rod"
+    ],
+    "toilet_paper": [
+      "comment.toilet_paper.v1.1\ncomment.toilet_paper.v1.2",
+      "comment.toilet_paper.v2.1\ncomment.toilet_paper.v2.2"
+    ],
+    "trash_bin": [
+      "comment.trash_bin.v1",
+      "comment.trash_bin.v2"
+    ],
+    "trash_lid": [
+      "comment.trash_lid"
+    ],
+    "trash_pedal": [
+      "comment.trash_pedal"
+    ],
+    "trash_pedal_broken": [
+      "comment.trash_pedal_broken.v1",
+      "comment.trash_pedal_broken.v2"
+    ],
+    "toilet_brush": [
+      "comment.toilet_brush.v1",
+      "comment.toilet_brush.v2"
+    ],
+    "plunger": [
+      "comment.plunger.v1",
+      "comment.plunger.v2"
+    ],
+    "vent_grille": [
+      "comment.vent_grille.v1",
+      "comment.vent_grille.v2.1\ncomment.vent_grille.v2.2"
+    ],
+    "ceiling_lamp": [
+      "comment.ceiling_lamp.1\ncomment.ceiling_lamp.2"
+    ],
+    "coin": [
+      "comment.coin"
+    ],
+
+    "trash_bin@open": ["comment.trash_bin@open"],
+    "door@unlocked": ["comment.door@unlocked.v1", "comment.door@unlocked.v2"],
+    "trash_bin@closed": ["comment.trash_bin.v1", "comment.trash_bin@closed.v2"],
+    "faucet@on": ["comment.faucet@on"],
+    "plunger@loosening": ["comment.plunger@loosening"],
+    "toilet_lid@broken": ["comment.toilet_lid@broken.1\ncomment.toilet_lid@broken.2"],
+    "toilet_lid@open": ["comment.toilet_lid@open"],
+    "soap@taken": ["comment.soap@taken"],
+    "mirror@crooked_other": ["mirror.straighten.2\ncomment.mirror@crooked_other.2"],
+    "mirror@broken": ["comment.mirror@broken.v1", "comment.mirror@broken.v2"],
+    "mirror_shard": ["comment.mirror_shard"],
+    "toilet_paper@taken": ["comment.toilet_paper@taken"],
+    "paper_holder@ripped": ["comment.paper_holder@ripped.1\ncomment.paper_holder@ripped.2"],
+    "paper_holder_fallen": ["comment.paper_holder_fallen"],
+    "paper_holder_rest": ["comment.paper_holder_rest.1\ncomment.paper_holder_rest.2"],
+    "plaster_rubble": ["comment.plaster_rubble.v1", "comment.plaster_rubble.v2"],
+    "brick_wall": ["comment.brick_wall.v1", "comment.brick_wall.v2"],
+    "soap_wall": ["comment.soap_wall.v1.1\ncomment.soap_wall.v1.2",
+                  "comment.soap_wall.v2"],
+    "tile_cracks": ["comment.tile_cracks.v1", "comment.tile_cracks.v2"],
+    "wall_holes": ["comment.wall_holes"],
+    "vent_grille@open": ["comment.vent_grille@open.1\ncomment.vent_grille@open.2"],
+    "door_knob": ["comment.door_knob.1\ncomment.door_knob.2"],
+    "door_knob@taken": ["comment.door_knob@taken"],
+    "spring_rod": ["comment.spring_rod"],
+    "spring_rod@taken": ["comment.door_knob@taken"],
+    "floor_water": ["comment.floor_water.v1", "comment.floor_water.v2"]
+  },
+
+  "fallback": ["comment.fallback.v1"]
+}

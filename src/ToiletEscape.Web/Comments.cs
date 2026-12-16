@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace ToiletEscape.Web;
 
 /// <summary>
-/// Player comments loaded from wwwroot/data/comments.de.json. Keys are the 'interactable'
+/// Player comments loaded from wwwroot/data/comments.json. Keys are the 'interactable'
 /// custom properties from Blender. Tracks which comments were already shown.
 /// </summary>
 public sealed class CommentBook

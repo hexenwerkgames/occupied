@@ -38,17 +38,25 @@
         </div>
     }
 
-    @if (hover is not null)
+    @* Hover label only while an item is held: it says what the click will do ("Feuerzeug → Papier").
+       Plain object names are not shown - the focus glow already marks what can be clicked, the click names it. *@
+    @if (hover is not null && heldItem is { } held)
     {
-        var hoverLabel = L.C(RoomRules.LabelForObject(hover, game.Get(interactions.Resolve(hover))));
-        <div class="hud hud-hover">@(heldItem is { } held ? $"{L.C(interactions.ItemFor(held).Name)} → {hoverLabel}" : hoverLabel)</div>
+        var hoverLabel = L.Object(hover, game.Get(interactions.Resolve(hover)));
+        hoverText = $"{L.C(interactions.ItemFor(held).Name)} → {hoverLabel}";
+    }
+    @if (hoverText is not null)
+    {
+        @* stays after the pointer leaves (fades out with its last text); a new object = new element (@key):
+           the delayed fade-in starts over *@
+        <div class="hud hud-hover @(hover is not null && heldItem is not null ? "shown" : "")" @key="hoverSeq">@hoverText</div>
     }
 
     @if (debug && picked is not null)
     {
         <div class="hud hud-panel">
             <div class="panel-head">
-                <strong>@RoomRules.LabelForObject(picked.Interactable, game.Get(interactions.Resolve(picked.Interactable)))</strong>
+                <strong>@L.Object(picked.Interactable, game.Get(interactions.Resolve(picked.Interactable)))</strong>
                 <button class="close" @onclick="() => picked = null">×</button>
             </div>
             <table>
@@ -137,7 +145,7 @@
     @if (menu is not null)
     {
         <div class="hud hud-menu">
-            <div class="menu-title">@L.C(RoomRules.LabelForObject(menu.Interactable, game.Get(interactions.Resolve(menu.Interactable))))</div>
+            <div class="menu-title">@L.Object(menu.Interactable, game.Get(interactions.Resolve(menu.Interactable)))</div>
             @{ var menuActions = MenuActions(); var menuItems = game.Inventory.ToList(); }
             <div class="menu-actions">
                 @for (var i = 0; i < menuActions.Count; i++)
@@ -167,7 +175,7 @@
                                 }
                                 else
                                 {
-                                    <span class="slot-icon">@(item.Icon ?? item.Name[..1])</span>
+                                    <span class="slot-icon">@(item.Icon ?? L.C(item.Name)[..1])</span>
                                 }
                             </button>
                         }
@@ -224,7 +232,7 @@
                     }
                     else
                     {
-                        <span class="slot-icon">@(item.Icon ?? item.Name[..1])</span>
+                        <span class="slot-icon">@(item.Icon ?? L.C(item.Name)[..1])</span>
                     }
                 </button>
             }
@@ -237,7 +245,7 @@
             @foreach (var vp in viewpoints)
             {
                 <button class="vp @(vp.Name == currentViewpoint ? "active" : null)" @onclick="() => GoTo(vp.Name)">
-                    @RoomRules.LabelForViewpoint(vp.Name)
+                    @L.Viewpoint(vp.Name)
                 </button>
             }
         </div>
@@ -254,6 +262,8 @@
     private List<ViewpointInfo> viewpoints = [];
     private string currentViewpoint = "";
     private string? hover;
+    private string? hoverText;   // last hover label: kept while it fades out
+    private int hoverSeq;        // new hovered object -> new label element (restarts the delay)
     private PickInfo? picked;
     private bool lightOn = true;
     private bool motionSensor = true;
@@ -290,8 +300,8 @@
 #endif
     private static string SceneModuleUrl => "./js/scene.js" + CacheBust;
     private static string RoomUrl => "assets/toilet_room.glb" + CacheBust;
-    private static string CommentsUrl => "data/comments.de.json" + CacheBust;
-    private static string InteractionsUrl => "data/interactions.de.json" + CacheBust;
+    private static string CommentsUrl => "data/comments.json" + CacheBust;
+    private static string InteractionsUrl => "data/interactions.json" + CacheBust;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -388,7 +398,7 @@
         Sfx(key);
     }
 
-    /// <summary>Intro beats from interactions.de.json: the player says something and tries the door, in vain.</summary>
+    /// <summary>Intro beats from interactions.json: the player says something and tries the door, in vain.</summary>
     private async Task PlayIntro()
     {
         introRunning = true;
@@ -667,7 +677,7 @@
                 water.Bail(BailMetres);
                 SyncRoomWaterState();
                 ShowDialog(JoinText(action.Text, water.Room <= 0
-                    ? "Geschafft. Auf den Fliesen steht nur noch ein nasser Film." : null));
+                    ? "dialog.floor_bailed_dry" : null));
                 break;
             case "goto" when action.Target is not null:
                 await GoTo(action.Target);
@@ -827,7 +837,7 @@
             if (viewEye < StandingEye - 0.2 && water.Room >= viewEye - 0.1 && currentViewpoint != "VP_Center")
             {
                 await GoTo("VP_Center");
-                ShowDialog("Hier unten steht mir das Wasser bis zur Nase. Ich stehe lieber auf.");
+                ShowDialog("dialog.water_to_nose");
                 await InvokeAsync(StateHasChanged);
                 return;
             }
@@ -965,6 +975,7 @@
     [JSInvokable]
     public Task OnHover(string? interactable)
     {
+        if (interactable is not null && interactable != hover) hoverSeq++;
         hover = interactable;
         return InvokeAsync(StateHasChanged);
     }

@@ -1673,6 +1673,10 @@ class ToiletViewer {
             }
             last = { x: e.clientX, y: e.clientY };
           } else if (e.pointerType === "mouse") {
+            // the hover label sits just above the pointer (CSS .hud-hover): no glancing up to the top edge
+            const root = document.documentElement.style;
+            root.setProperty("--hover-x", `${e.clientX}px`);
+            root.setProperty("--hover-y", `${e.clientY}px`);
             this.setHover(this.interactableAt(s.pointerX, s.pointerY));
           }
           break;

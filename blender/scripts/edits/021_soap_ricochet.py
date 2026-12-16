@@ -8,7 +8,7 @@ Edit 021: the wet soap slips out of the player's fingers and ricochets through t
 - SoapShot_Hole (dark hole + broken plaster ring + hairline cracks) and SoapShot_Crumb_<k>.
 - Everything is initially_hidden, scaled away until its impact frame and keyed into NLA track 'SoapShot'
   (one glTF animation). Paths avoid the props and the player's standing spots (VP_Sink, VP_Center).
-Prints the impact times: the runtime watch delay (interactions.de.json, wall_hole) is taken from them.
+Prints the impact times: the runtime watch delay (interactions.json, wall_hole) is taken from them.
 Idempotent: removes and rebuilds its own objects and actions.
 
 Run once:

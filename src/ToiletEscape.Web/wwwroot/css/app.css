@@ -115,14 +115,40 @@ button, input, select, textarea {
     border-radius: 6px;
 }
 
+/* Name of the object under the mouse: just above the pointer (set by scene.js), shown only after the
+   pointer rests on it a moment (@key: a new object restarts the delay). Kept on screen near the edges. */
 .hud-hover {
-    left: 50%;
-    top: 14px;
-    transform: translateX(-50%);
-    background: rgba(0, 0, 0, 0.55);
-    padding: 4px 10px;
-    border-radius: 4px;
+    position: fixed;
+    left: clamp(90px, var(--hover-x, 50vw), calc(100vw - 90px));
+    top: max(calc(var(--hover-y, 50vh) - 36px), 40px);
+    transform: translate(-50%, -100%);
+    max-width: 60vw;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-family: "Rubik", system-ui, "Segoe UI", sans-serif;
+    font-size: 0.95rem;
+    font-weight: 400;
+    color: #fff;
+    /* just text with a soft dark outline: readable on light tiles and dark corners alike, no box */
+    paint-order: stroke fill;
+    -webkit-text-stroke: 3px rgba(0, 0, 0, 0.5);
+    text-shadow: 0 0 4px rgba(0, 0, 0, 0.35);
+    padding: 4px 6px;   /* room for the outline (overflow: hidden would clip it) */
     pointer-events: none;
+    /* leaving: quick fade out */
+    opacity: 0;
+    transition: opacity 0.12s ease-in;
+}
+
+/* resting on an object: slow fade in after a delay (@starting-style: the new element starts invisible) */
+.hud-hover.shown {
+    opacity: 1;
+    transition: opacity 0.45s ease-out 0.55s;
+}
+
+@starting-style {
+    .hud-hover.shown { opacity: 0; }
 }
 
 .hud-panel {

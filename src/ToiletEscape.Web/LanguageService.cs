@@ -6,10 +6,12 @@ namespace ToiletEscape.Web;
 /// <summary>
 /// Language switch (de / en / fr), live without reload.
 /// - UI strings: wwwroot/i18n/{lang}.json, key -> text (<see cref="T"/>).
-/// - Game content (interactions, comments, labels) stays German in the data files, so the game logic exists once.
-///   wwwroot/i18n/content.{lang}.json maps each German line to its translation (<see cref="C"/>); texts are
-///   translated line by line, so joined and paged texts still find their lines. A missing or empty entry shows the
-///   German line. Regenerate the tables after text changes: tools/i18n_extract.py (keeps existing translations).
+/// - Game content: the data files (data/interactions.json, data/comments.json) and the code hold only IDs, one
+///   per dialog line ("door.knock.1\ndoor.knock.2": paging, at_line steps and joined texts work on lines).
+///   wwwroot/i18n/content.{lang}.json maps ID -> line for every language, German included (<see cref="C"/>).
+///   Missing or empty: German, then the ID itself (shows up as a bug). Object names: obj.{interactable}
+///   (obj.{interactable}@{state} for a state), viewpoints: vp.{name}. After adding lines to content.de.json:
+///   tools/i18n_sync.py (adds them empty to the other languages, checks every ID the data uses).
 /// </summary>
 public sealed class LanguageService(HttpClient http, IJSRuntime js)
 {
@@ -19,6 +21,7 @@ public sealed class LanguageService(HttpClient http, IJSRuntime js)
     private Dictionary<string, string> ui = [];
     private Dictionary<string, string> uiFallback = [];
     private Dictionary<string, string> content = [];
+    private Dictionary<string, string> contentDe = [];
 
     public string Current { get; private set; } = "de";
     public event Action? Changed;
@@ -26,6 +29,7 @@ public sealed class LanguageService(HttpClient http, IJSRuntime js)
     public async Task InitAsync()
     {
         uiFallback = await Load($"i18n/de.json");
+        contentDe = await Load("i18n/content.de.json");
         string? saved = null;
         try { saved = await js.InvokeAsync<string?>("localStorage.getItem", StorageKey); } catch { /* no storage */ }
         var lang = saved is not null && Supported.Any(s => s.Code == saved) ? saved : await Preferred();
@@ -35,7 +39,7 @@ public sealed class LanguageService(HttpClient http, IJSRuntime js)
     public async Task SetAsync(string lang, bool persist = true)
     {
         ui = lang == "de" ? uiFallback : await Load($"i18n/{lang}.json");
-        content = lang == "de" ? [] : await Load($"i18n/content.{lang}.json");
+        content = lang == "de" ? contentDe : await Load($"i18n/content.{lang}.json");
         Current = lang;
         if (persist)
         {
@@ -49,18 +53,26 @@ public sealed class LanguageService(HttpClient http, IJSRuntime js)
     public string T(string key) =>
         ui.TryGetValue(key, out var v) && v.Length > 0 ? v : uiFallback.GetValueOrDefault(key, key);
 
-    /// <summary>Game content: German text -> current language, line by line.</summary>
-    public string C(string? german)
+    /// <summary>Game content: IDs (one per line) -> text in the current language, German as fallback.</summary>
+    public string C(string? ids)
     {
-        if (string.IsNullOrEmpty(german) || content.Count == 0) return german ?? "";
-        var lines = german.Split('\n');
-        for (var i = 0; i < lines.Length; i++)
-        {
-            var key = lines[i].Trim();
-            if (content.TryGetValue(key, out var t) && t.Length > 0) lines[i] = t;
-        }
+        if (string.IsNullOrEmpty(ids)) return "";
+        var lines = ids.Split('\n');
+        for (var i = 0; i < lines.Length; i++) lines[i] = Line(lines[i].Trim());
         return string.Join('\n', lines);
     }
+
+    private string Line(string id) =>
+        content.TryGetValue(id, out var t) && t.Length > 0 ? t
+        : contentDe.TryGetValue(id, out var de) && de.Length > 0 ? de : id;
+
+    /// <summary>Display name of an object; obj.{interactable}@{state} overrides it for that state.</summary>
+    public string Object(string interactable, string? state = null) =>
+        state is not null && contentDe.ContainsKey($"obj.{interactable}@{state}") ? Line($"obj.{interactable}@{state}")
+        : contentDe.ContainsKey($"obj.{interactable}") ? Line($"obj.{interactable}") : interactable;
+
+    /// <summary>Display name of a viewpoint (debug list).</summary>
+    public string Viewpoint(string name) => contentDe.ContainsKey($"vp.{name}") ? Line($"vp.{name}") : name;
 
     private async Task<Dictionary<string, string>> Load(string url)
     {
