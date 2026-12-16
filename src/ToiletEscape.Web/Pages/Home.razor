@@ -101,7 +101,7 @@
     @if (dialog is not null)
     {
         <div class="hud hud-dialog" @key="dialogId" @onclick="AdvanceDialog">@dialog@if (dialogPages.Count > 0)
-            {<span class="dialog-more">▸</span>}</div>
+            {<span class="dialog-more" aria-label="@L.T("dialog.more")"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg></span>}</div>
     }
 
     @if (ready && menu is null)

@@ -35,5 +35,6 @@
   "menu.use": "Utiliser :",
   "help.items_key": "Objet du sac",
   "help.items": "Le toucher dans le sac, puis un objet : l'utiliser. Ou le toucher dans le menu d'un objet. Toucher à nouveau ou Échap : le ranger.",
+  "dialog.more": "Suite",
   "page_title": "Out of Order"
 }

@@ -35,5 +35,6 @@
   "menu.use": "Use:",
   "help.items_key": "Item",
   "help.items": "Tap it in the bag, then an object: use it. Or tap it in an object's menu. Tap again or Esc: put it away.",
+  "dialog.more": "Next",
   "page_title": "Out of Order"
 }
